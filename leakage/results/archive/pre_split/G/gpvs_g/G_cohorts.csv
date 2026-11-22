@@ -1,0 +1,17 @@
+mode,recording,identity_common,detection_common,normal_training_common,reason
+L,F0L,True,False,True,normal_only_or_insufficient_post
+L,F1L,True,True,True,common_cohort
+L,F2L,True,True,True,common_cohort
+L,F3L,True,True,True,common_cohort
+L,F4L,False,False,False,missing_onset_or_insufficient_pre_in_grid
+L,F5L,True,True,True,common_cohort
+L,F6L,True,True,True,common_cohort
+L,F7L,True,True,True,common_cohort
+M,F0M,True,False,True,normal_only_or_insufficient_post
+M,F1M,True,True,True,common_cohort
+M,F2M,True,True,True,common_cohort
+M,F3M,True,False,True,normal_only_or_insufficient_post
+M,F4M,False,False,False,missing_onset_or_insufficient_pre_in_grid
+M,F5M,True,True,True,common_cohort
+M,F6M,True,True,True,common_cohort
+M,F7M,True,True,True,common_cohort

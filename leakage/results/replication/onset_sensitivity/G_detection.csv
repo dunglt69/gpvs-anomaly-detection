@@ -1,0 +1,1 @@
+mode,scenario,shift_seconds,pre_guard_seconds,post_guard_seconds,is_reference,feature_set,seed,recording,n_records,n_normal_sources,n_fault_sources,n_pre,n_post,fpr,tpr,bal_acc,auc,reference_bal_acc,delta_bal_acc,reference_auc,delta_auc,reference_fpr,delta_fpr,reference_tpr,delta_tpr

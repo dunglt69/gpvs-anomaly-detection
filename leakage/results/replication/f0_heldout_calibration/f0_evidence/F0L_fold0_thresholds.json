@@ -1,0 +1,17 @@
+{
+  "fit_only": {
+    "long_gaussian": 1.2,
+    "short_energy": 1.2,
+    "joint_rbf": 1.2
+  },
+  "heldout_calibration": {
+    "long_gaussian": 1.3876172552280361,
+    "short_energy": 1.2383645905800698,
+    "joint_rbf": 1.2
+  },
+  "test_tuned_negative_control": {
+    "long_gaussian": 1.6860400590592053,
+    "short_energy": 1.2207702955711262,
+    "joint_rbf": 1.2
+  }
+}

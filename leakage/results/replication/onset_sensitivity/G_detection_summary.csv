@@ -1,0 +1,1 @@
+mode,scenario,shift_seconds,pre_guard_seconds,post_guard_seconds,is_reference,feature_set,n_records,bal_acc_mean,bal_acc_std,bal_acc_min,bal_acc_max,auc_mean,auc_std,auc_min,auc_max,fpr_mean,fpr_std,fpr_min,fpr_max,tpr_mean,tpr_std,tpr_min,tpr_max,delta_bal_acc_mean,delta_bal_acc_std,delta_bal_acc_min,delta_bal_acc_max,n_seeds

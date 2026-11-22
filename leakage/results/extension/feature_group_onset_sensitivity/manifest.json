@@ -1,0 +1,237 @@
+{
+  "status": "complete",
+  "arguments": {
+    "config": "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/mmd_onset/config.yaml",
+    "data_dir": null,
+    "onset_run": "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch",
+    "output_root": "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/leakage/results/extension",
+    "run_name": "feature_group_onset_sensitivity",
+    "sections": [
+      "sensitivity"
+    ],
+    "modes": [
+      "L",
+      "M"
+    ],
+    "shifts": [
+      -0.25,
+      -0.1,
+      0.0,
+      0.1,
+      0.25
+    ],
+    "pre_guards": [
+      0.2,
+      0.5,
+      1.0
+    ],
+    "post_guards": [
+      0.2
+    ],
+    "prefix_ends": [
+      2.0,
+      3.0,
+      4.0
+    ],
+    "f0_end": 8.0,
+    "window_seconds": 0.1,
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "trees": 100,
+    "jobs": 4,
+    "feature_sets": [
+      "Vpv_mean_only",
+      "drop_Vpv_Ipv_mean",
+      "drop_all_DC_mean",
+      "AC_rms_only"
+    ],
+    "control_feature_sets": [],
+    "f0_embargo_seconds": 0.1,
+    "rotate_f0_blocks": false
+  },
+  "mmd_config": {
+    "method": "mmd_onset",
+    "data_dir": "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files",
+    "output_dir": "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output",
+    "run_name": "gpvs_13ch",
+    "recordings": [
+      "F0L",
+      "F1L",
+      "F2L",
+      "F3L",
+      "F4L",
+      "F5L",
+      "F6L",
+      "F7L",
+      "F0M",
+      "F1M",
+      "F2M",
+      "F3M",
+      "F4M",
+      "F5M",
+      "F6M",
+      "F7M"
+    ],
+    "warmup_seconds": 0.5,
+    "gap_factor": 5.0,
+    "channels": [
+      "Ipv",
+      "Vpv",
+      "Vdc",
+      "ia",
+      "ib",
+      "ic",
+      "va",
+      "vb",
+      "vc",
+      "Iabc",
+      "If",
+      "Vabc",
+      "Vf"
+    ],
+    "window_seconds": 0.02,
+    "hop_seconds": 0.01,
+    "features": {
+      "dc": [
+        "mean",
+        "std"
+      ],
+      "ac": [
+        "rms",
+        "mean"
+      ]
+    },
+    "normalization": {
+      "mad_multiplier": 1.4826,
+      "absolute_floor": {
+        "default": 0.01,
+        "channels": {
+          "Vpv": 0.1,
+          "Vdc": 0.1,
+          "Vabc": 0.1
+        }
+      },
+      "relative_floor": {
+        "default": 0.001,
+        "channels": {}
+      }
+    },
+    "threshold_multiplier": 1.2,
+    "min_threshold": 1.0,
+    "calibration": {
+      "holdout_halves": true
+    },
+    "kernel": {
+      "bandwidth_factors": [
+        0.5,
+        1.0,
+        2.0
+      ],
+      "bandwidth_floor": 0.1,
+      "max_reference_points": 512
+    },
+    "contexts_seconds": [
+      0.2,
+      0.5,
+      1.0,
+      2.0
+    ],
+    "min_scales": 2,
+    "mmd_floor": 1e-06,
+    "onset": {
+      "search_start_seconds": 0.5,
+      "search_end_margin_seconds": 0.0,
+      "short_contexts_seconds": [
+        0.04,
+        0.08,
+        0.16
+      ],
+      "short_min_scales": 2,
+      "strong_peak_ratio": 6.0,
+      "confirmation_ratio": 1.2,
+      "min_prominence_ratio": 1.0,
+      "prominence_fraction": 0.2,
+      "min_peak_separation_seconds": 0.05,
+      "early_fraction": 0.95,
+      "max_early_seconds": 0.05
+    },
+    "joint_confirmation": {
+      "max_local_ratio": 2.0,
+      "contexts_seconds": [
+        0.5,
+        1.0,
+        2.0
+      ],
+      "min_scales": 3,
+      "min_confirming_contexts": 2,
+      "context_ratio": 1.0
+    },
+    "refinement": {
+      "enabled": true,
+      "grid_frequency_hz": 50.0,
+      "residual_clip": 100.0,
+      "min_side_seconds": 0.002
+    },
+    "plot": {
+      "reference_alpha": 1.0,
+      "target_alpha": 0.65,
+      "linewidth": 0.7,
+      "figsize": [
+        15.0,
+        18.0
+      ],
+      "dpi": 190,
+      "max_points_per_channel": 12000,
+      "save_score_figures": false
+    }
+  },
+  "input_sha256": {
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F0L.csv": "f5906a809e1e498d324bbd457edef02b7a2fe024b69b4a642b7dbdacc5e21f85",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F0L.csv": "0af0dddf273838ca4e255d99da50f37f86c9bf9e0b343d3175ccc4366accd458",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F1L.csv": "6613a590e8400fbaa8a18edb4a1a667c1345ca4b6d480941aeef184fc37e2f04",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F1L.csv": "967132ceb23cebc5e475b4bc2e9a35979e71707cc9a173945bb12f755a882151",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F2L.csv": "e14e2bbea7b15e0a4ab8dd7bd66cc4b198486a40c520862953172a9bf6cb34f4",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F2L.csv": "85181f21528bad220d43adaa554c32715e50dc0276be067d62f0b07e72767d28",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F3L.csv": "2cf86df8598d934638f6b570c7bd0cd34221b86f235b4e86820f7bb1bb182962",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F3L.csv": "d1817539f46c8f699abd2d1fc42d5b976a3cea311aee02028d108bdca0eee6b2",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F4L.csv": "f5906a809e1e498d324bbd457edef02b7a2fe024b69b4a642b7dbdacc5e21f85",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F4L.csv": "3c1d14f4b4011f5a93b446aab7f3bdfdcc87c173e80ccce1c75dfe0492eeb8c8",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F5L.csv": "2ef69d252675a0c655cf642b7d300569f4f3a9c06973773138f7b663dc1871b9",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F5L.csv": "d502ac4eecb8469074a0b74c0533a3f8596d405eed12fa927e6b34455966c747",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F6L.csv": "d6bf37954eea0b99e22152b36ed26894cb6abc6a2ca89557c2a962ac4dde15a0",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F6L.csv": "70169cf1eff18483f71ee516bdfb5b9cb3d361d407c1f81c1992e5f4b72af363",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F7L.csv": "135a8cf8ac86c1ad3cf5485fae18288b0cb91a2a04af0453cfd9eec8dcf0ee5b",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F7L.csv": "d098f584d4a5b100e34a8cb83cbde9355de352a3751accd09de93f4f7ee92060",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F0M.csv": "f5906a809e1e498d324bbd457edef02b7a2fe024b69b4a642b7dbdacc5e21f85",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F0M.csv": "3d1ab1fd576c574287097e70bcf4a5b4b1e3b9a7e6043d620d0c958163b53285",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F1M.csv": "60e192b04a727c05c74dcc2d7b2965565d8ad03c9506c6194da92d22c7cfb9e5",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F1M.csv": "ead7cdab3792d78f9167dfe44df5af8e791f11aec14be743186a4948749adee9",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F2M.csv": "8dda98295bb1f939ce98dbe9e8ccd4e227b5e588ba5ae939c2bfd3443cc317d8",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F2M.csv": "c1f72b9565d62d26f6fe75235b4e1d0b51f1af987bd5de2c8fc5cd18dc08dfeb",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F3M.csv": "2b6581a8bcda9e963b69e740b0d917bcfedc827b0074234d2d19821ab8b3bfa0",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F3M.csv": "c9a5fdc0b421e9fe4c4b36ddda4d939a20834dc98cfd80447aae84a3d2a4c153",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F4M.csv": "f5906a809e1e498d324bbd457edef02b7a2fe024b69b4a642b7dbdacc5e21f85",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F4M.csv": "6e7d836bec1b5f18d88e2dc75c3e4671409e3e356f4e00787a27307d8e984053",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F5M.csv": "c120e9a0c49772641ccc726b1b4bcbce72d2afaf8fa29af37240cf058f26bb78",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F5M.csv": "9c733c063117d62113abb418529dbbdf241e11d9b34ffba55e0586474c2227a3",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F6M.csv": "e9cc15f8c5f9a78b3f6681909d170949c32273036c8ef1b75b7343195cb4e39f",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F6M.csv": "3b21ec10273724bdd439600605eb336d0633113f19f79b9ee8c77e16fb554d64",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/onsets/F7M.csv": "7359be9c60b30b7d8225deb3fe7715da005d010997c08977ba99ecba074463db",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files/F7M.csv": "cd3e60928d65a2d4a224f1b154107601fe5a86ab14e1b33a8a87fb7ec8457745",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/mmd_onset/config.yaml": "fcda622fb7a7987ee778555c3fff1fe5e7dc2fbb99ca32e74dc61fa97e617b2c",
+    "/home/ubuntu/workspace/tungdeptrai/anomaly-detection/output/mmd_onset/gpvs_13ch/config_used.yaml": "a2632e7b46556461b476844fd03a172bd7cdc96dd42b0d9ee656bf361397b6ec"
+  },
+  "versions": {
+    "python": "3.11.18",
+    "numpy": "2.4.6",
+    "pandas": "3.1.1",
+    "sklearn": "1.9.1"
+  },
+  "label_status": "estimated_onset_proxy; fixed prefixes are not independently verified healthy",
+  "classification_grid": "fixed nonoverlapping grid per timestamp segment",
+  "detection_threshold": 0.5,
+  "uncertainty": "seed variability, not a population confidence interval"
+}

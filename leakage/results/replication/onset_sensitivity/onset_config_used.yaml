@@ -1,0 +1,114 @@
+method: mmd_onset
+data_dir: /home/ubuntu/workspace/tungdeptrai/anomaly-detection/CSV_Files
+output_dir: /home/ubuntu/workspace/tungdeptrai/anomaly-detection/output
+run_name: gpvs_13ch
+recordings:
+- F0L
+- F1L
+- F2L
+- F3L
+- F4L
+- F5L
+- F6L
+- F7L
+- F0M
+- F1M
+- F2M
+- F3M
+- F4M
+- F5M
+- F6M
+- F7M
+warmup_seconds: 0.5
+gap_factor: 5.0
+channels:
+- Ipv
+- Vpv
+- Vdc
+- ia
+- ib
+- ic
+- va
+- vb
+- vc
+- Iabc
+- If
+- Vabc
+- Vf
+window_seconds: 0.02
+hop_seconds: 0.01
+features:
+  dc:
+  - mean
+  - std
+  ac:
+  - rms
+  - mean
+normalization:
+  mad_multiplier: 1.4826
+  absolute_floor:
+    default: 0.01
+    channels:
+      Vpv: 0.1
+      Vdc: 0.1
+      Vabc: 0.1
+  relative_floor:
+    default: 0.001
+    channels: {}
+threshold_multiplier: 1.2
+min_threshold: 1.0
+calibration:
+  holdout_halves: true
+kernel:
+  bandwidth_factors:
+  - 0.5
+  - 1.0
+  - 2.0
+  bandwidth_floor: 0.1
+  max_reference_points: 512
+contexts_seconds:
+- 0.2
+- 0.5
+- 1.0
+- 2.0
+min_scales: 2
+mmd_floor: 1.0e-06
+onset:
+  search_start_seconds: 0.5
+  search_end_margin_seconds: 0.0
+  short_contexts_seconds:
+  - 0.04
+  - 0.08
+  - 0.16
+  short_min_scales: 2
+  strong_peak_ratio: 6.0
+  confirmation_ratio: 1.2
+  min_prominence_ratio: 1.0
+  prominence_fraction: 0.2
+  min_peak_separation_seconds: 0.05
+  early_fraction: 0.95
+  max_early_seconds: 0.05
+joint_confirmation:
+  max_local_ratio: 2.0
+  contexts_seconds:
+  - 0.5
+  - 1.0
+  - 2.0
+  min_scales: 3
+  min_confirming_contexts: 2
+  context_ratio: 1.0
+refinement:
+  enabled: true
+  grid_frequency_hz: 50.0
+  residual_clip: 100.0
+  min_side_seconds: 0.002
+plot:
+  reference_alpha: 1.0
+  target_alpha: 0.65
+  linewidth: 0.7
+  figsize:
+  - 15.0
+  - 18.0
+  dpi: 190
+  max_points_per_channel: 12000
+  save_score_figures: false
