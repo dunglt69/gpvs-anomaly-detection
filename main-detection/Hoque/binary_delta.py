@@ -28,13 +28,13 @@ RECORDINGS, SEEDS = [0, 1, 2, 3, 5, 6, 7], [0, 1, 2, 3, 4]
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 
-def read(name):
-    d = pd.read_csv(RAW / f'{name}.csv')
+def read(name, raw_dir=RAW):
+    d = pd.read_csv(raw_dir / f'{name}.csv')
     return d.Time.to_numpy(), d[SIGNALS].to_numpy(np.float32)
 
 
-def windows(times, values, crop_start=0.0, onset=None):
-    """Windows of 200 samples from the crop start (stride 200), centre >= COHORT_START s after it, delta input."""
+def waveform_windows(times, values, crop_start=0.0):
+    """Return raw non-overlapping windows and their positions relative to the crop."""
     keep = times >= crop_start
     t, v = times[keep] - times[keep][0], values[keep]
     starts = np.arange(0, len(t) - WIN + 1, WIN)
@@ -42,7 +42,17 @@ def windows(times, values, crop_start=0.0, onset=None):
     sel = center >= COHORT_START
     starts, center = starts[sel], center[sel]
     x = v[starts[:, None] + np.arange(WIN)].transpose(0, 2, 1)       # [n, 13, 200]
-    base_rows = (center >= WARMUP) & (center < WARMUP + BASE_LEN)    # the run's first 3 s after S
+    return x, starts, center
+
+
+def reference_rows(center):
+    return (center >= WARMUP) & (center < WARMUP + BASE_LEN)
+
+
+def windows(times, values, crop_start=0.0, onset=None):
+    """Return Repo-Delta inputs and labels under the original protocol."""
+    x, starts, center = waveform_windows(times, values, crop_start)
+    base_rows = reference_rows(center)
     x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
     label = np.zeros(len(center), dtype=int) if onset is None else (center >= onset).astype(int)
     near = np.zeros(len(center), dtype=bool) if onset is None else np.abs(center - onset) < GUARD
@@ -60,19 +70,22 @@ def metrics(y, p, prob):
                 auroc=float(roc_auc_score(y, prob)), tp=tp, fp=fp, fn=fn, tn=tn)
 
 
+def source_training_data(mode, onset, raw_dir=RAW):
+    xs, metadata = [], []
+    for fault in RECORDINGS:
+        name = f'F{fault}{mode}'
+        fault_onset = None if fault == 0 else float(onset[name])
+        x, meta = windows(*read(name, raw_dir), onset=fault_onset)
+        keep = meta.decided.to_numpy() & ~meta.near_onset.to_numpy()
+        xs.append(x[keep])
+        metadata.append(meta.loc[keep].assign(recording=name))
+    return np.concatenate(xs), pd.concat(metadata, ignore_index=True)
+
+
 def main():
     onset = pd.read_csv(ONSETS).set_index('file').onset_t
     pieces = pd.read_csv(SCENARIOS)
-    data = {}
-    for mode in 'LM':
-        xs, ms = [], []
-        for f in RECORDINGS:
-            name = f'F{f}{mode}'
-            t, v = read(name)
-            x, meta = windows(t, v, onset=None if f == 0 else float(onset[name]))
-            keep = meta.decided.to_numpy() & ~meta.near_onset.to_numpy()
-            xs.append(x[keep]); ms.append(meta.loc[keep].assign(recording=name))
-        data[mode] = (np.concatenate(xs), pd.concat(ms, ignore_index=True))
+    data = {mode: source_training_data(mode, onset) for mode in 'LM'}
     rows = []
     for source, target in (('L', 'M'), ('M', 'L')):
         direction = f'{source}_to_{target}'
