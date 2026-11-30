@@ -1,12 +1,12 @@
-# E1
+# MELD-CNN
 
-CNN 1D nhị phân dùng đặc trưng MMD/Energy nhân quả và MMD với các cửa sổ tham chiếu trễ. Mỗi đầu vào gồm 140 kênh qua 32 bước. E1 cần đủ 32 bước liên tiếp trong cùng phân đoạn trước khi dự đoán. Với cấu hình mặc định, đầu ra đầu tiên có ở khoảng 0,34 s sau warm-up. Các tham số hiệu chỉnh được tính từ chế độ nguồn.
+CNN 1D nhị phân dùng đặc trưng MMD/Energy nhân quả và MMD với các cửa sổ tham chiếu trễ. Mô hình đọc 140 đặc trưng qua 32 bước liên tiếp, trích xuất từ đủ 13 tín hiệu. Cấu hình bắt đầu từ mẫu đầu và cho quyết định đầu tiên khoảng 0,34 giây vào bản ghi.
 
-Chuẩn bị dữ liệu, bản clone Hoque và kịch bản theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Từ thư mục gốc, chạy:
+Chuẩn bị onset MMD và các kịch bản theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Chạy từ thư mục gốc của repo.
 
 ```sh
 python main-detection/E1/train.py
 python main-detection/E1/scenarios.py
 ```
 
-`train.py` lưu checkpoint và chỉ số theo hướng, seed trong `main-detection/outputs/E1/`. `scenarios.py` dùng checkpoint đã lưu để tạo dự đoán theo từng đoạn cắt. Có thể thử một lượt huấn luyện bằng `python main-detection/E1/train.py --directions L --seeds 0`. Xem [cấu hình](config.yaml), [chi tiết mô hình](../docs.md#3-e1) và [kết quả so sánh](../README.md#kết-quả).
+`train.py` lưu checkpoint, lịch sử, dự đoán và chỉ số theo hướng và seed. `scenarios.py` dùng các checkpoint đã lưu để chấm các đoạn cắt. F1 lớp lỗi trung bình trên bản ghi gốc là 0,948 ở L→M và 0,925 ở M→L. [Cấu hình](config.yaml) · [Kiến trúc](../docs.md#kiến-trúc) · [Kết quả](../outputs/mmd_no_warmup/E1/)

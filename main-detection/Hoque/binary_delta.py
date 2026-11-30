@@ -1,14 +1,13 @@
-"""Repo-Delta, binary: the repo's E3b delta CNN with a normal/fault output, under our deployment convention.
+"""Binary CNN adapted from Hoque's E3b, with raw or delta input.
 
-The system starts at S = 0.5 s after the crop start (warm-up cut). Like the repo, every window is the raw 13 x 200
-waveform minus the per-channel mean over the run's first 3 s, here [S, S+3); a decision exists only for windows with
-centre >= S+3 (the repo uses [0, 3) and t >= 3). Same CNN and training as the repo (repo_cnn.py), 2 classes.
-Train: the full SOURCE recordings, windows with centre >= S+3, |centre - onset| >= 0.5 s, F4 excluded.
+Delta subtracts the per-channel reference from the first 3 s of each piece.
+Both variants use the same windows from 3 s onward. Training uses source recordings
+and excludes F4 and windows whose centres are within 0.5 s of the onset.
 
-Run: python binary_delta.py
-Writes ../outputs/Hoque/binary_delta/<direction>/seed_<k>/{predictions.csv, metrics.json}, summary.csv and
-../outputs/Hoque/binary_delta/scenarios/<direction>/seed_<k>.csv.gz (same cohort and columns as E1/A2).
+Run: python binary_delta.py [--input {delta,raw}]
+Outputs are stored under outputs/mmd_no_warmup/Hoque/binary_<input>.
 """
+import argparse
 import json
 from pathlib import Path
 
@@ -20,12 +19,23 @@ from repo_cnn import SIGNALS, WIN, fit, predict_proba
 
 HERE = Path(__file__).resolve().parent
 RAW = HERE.parents[1] / 'data' / 'CSV_Files'
-ONSETS = HERE.parent / 'gpvs-fault-detection/results/onsets.csv'
-SCENARIOS = HERE.parent / 'outputs' / 'scenarios.csv'
-OUT = HERE.parent / 'outputs/Hoque/binary_delta'
-WARMUP, BASE_LEN, GUARD, COHORT_START = 0.5, 3.0, 0.5, 0.52
+RUN_DIR = HERE.parent / 'outputs' / 'mmd_no_warmup'
+ONSETS = RUN_DIR / 'mmd_onset/gpvs_13ch/onsets'
+SCENARIOS = RUN_DIR / 'scenarios.csv'
+OUT = RUN_DIR / 'Hoque/binary_delta'
+WARMUP, BASE_LEN, GUARD, COHORT_START = 0.0, 3.0, 0.5, 0.0
 RECORDINGS, SEEDS = [0, 1, 2, 3, 5, 6, 7], [0, 1, 2, 3, 4]
 DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+
+def read_onsets(folder):
+    """Recording -> estimated boundary (original file time, column Time); F0/F4 files are empty."""
+    out = {}
+    for path in sorted(Path(folder).glob('*.csv')):
+        time = pd.read_csv(path).Time
+        if len(time):
+            out[path.stem] = float(time.iloc[0])
+    return out
 
 
 def read(name, raw_dir=RAW):
@@ -49,11 +59,12 @@ def reference_rows(center):
     return (center >= WARMUP) & (center < WARMUP + BASE_LEN)
 
 
-def windows(times, values, crop_start=0.0, onset=None):
-    """Return Repo-Delta inputs and labels under the original protocol."""
+def windows(times, values, crop_start=0.0, onset=None, *, input_kind='delta'):
+    """Return waveform inputs and shared window labels."""
     x, starts, center = waveform_windows(times, values, crop_start)
-    base_rows = reference_rows(center)
-    x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
+    if input_kind == 'delta':
+        base_rows = reference_rows(center)
+        x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
     label = np.zeros(len(center), dtype=int) if onset is None else (center >= onset).astype(int)
     near = np.zeros(len(center), dtype=bool) if onset is None else np.abs(center - onset) < GUARD
     meta = pd.DataFrame(dict(right_sample_index=starts + WIN - 1, center_time=center, label=label, near_onset=near,
@@ -70,12 +81,12 @@ def metrics(y, p, prob):
                 auroc=float(roc_auc_score(y, prob)), tp=tp, fp=fp, fn=fn, tn=tn)
 
 
-def source_training_data(mode, onset, raw_dir=RAW):
+def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta'):
     xs, metadata = [], []
     for fault in RECORDINGS:
         name = f'F{fault}{mode}'
         fault_onset = None if fault == 0 else float(onset[name])
-        x, meta = windows(*read(name, raw_dir), onset=fault_onset)
+        x, meta = windows(*read(name, raw_dir), onset=fault_onset, input_kind=input_kind)
         keep = meta.decided.to_numpy() & ~meta.near_onset.to_numpy()
         xs.append(x[keep])
         metadata.append(meta.loc[keep].assign(recording=name))
@@ -83,9 +94,14 @@ def source_training_data(mode, onset, raw_dir=RAW):
 
 
 def main():
-    onset = pd.read_csv(ONSETS).set_index('file').onset_t
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input', choices=('delta', 'raw'), default='delta')
+    input_kind = parser.parse_args().input
+    output = OUT if input_kind == 'delta' else OUT.with_name('binary_raw')
+    print(f'Houqe ({input_kind.title()}), {DEVICE}, {torch.get_num_threads()} PyTorch threads', flush=True)
+    onset = read_onsets(ONSETS)
     pieces = pd.read_csv(SCENARIOS)
-    data = {mode: source_training_data(mode, onset) for mode in 'LM'}
+    data = {mode: source_training_data(mode, onset, input_kind=input_kind) for mode in 'LM'}
     rows = []
     for source, target in (('L', 'M'), ('M', 'L')):
         direction = f'{source}_to_{target}'
@@ -96,7 +112,7 @@ def main():
             model, mu, sd, classes = fit(xs, ms.label.to_numpy(), seed, DEVICE)
             assert list(classes) == [0, 1]
             prob = predict_proba(model, mu, sd, xt, DEVICE)[:, 1]
-            out = OUT / direction / f'seed_{seed}'
+            out = output / direction / f'seed_{seed}'
             out.mkdir(parents=True, exist_ok=True)
             mt.assign(p_fault=prob, predicted=(prob >= .5).astype(int)).to_csv(out / 'predictions.csv', index=False)
             r = dict(direction=direction, seed=seed, n_train=len(xs), n_test=len(xt),
@@ -112,21 +128,21 @@ def main():
             if row.recording not in cache:
                 cache[row.recording] = read(row.recording)
             o = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
-            x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=o)
+            x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=o, input_kind=input_kind)
             for seed, model, mu, sd in models:
                 prob = predict_proba(model, mu, sd, x, DEVICE)[:, 1]
                 frames[seed].append(meta.assign(
                     recording=row.recording, piece=row.piece, scenario=row.scenario,
                     p_fault=np.where(meta.decided, prob, np.nan),
                     time_since_start=meta.center_time - WARMUP, onset_since_start=np.nan if o is None else o - WARMUP))
-        sc = OUT / 'scenarios' / direction
+        sc = output / 'scenarios' / direction
         sc.mkdir(parents=True, exist_ok=True)
         for seed, parts in frames.items():
             pd.concat(parts, ignore_index=True).to_csv(sc / f'seed_{seed}.csv.gz', index=False)
     frame = pd.DataFrame(rows)
     summary = frame.groupby('direction')[['f1', 'macro_f1', 'recall', 'false_alarm_rate', 'auroc']].agg(['mean', 'std'])
     summary.columns = ['_'.join(c) for c in summary.columns]
-    summary.round(4).to_csv(OUT / 'summary.csv')
+    summary.round(4).to_csv(output / 'summary.csv')
     print(summary.round(4).to_string())
 
 

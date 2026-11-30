@@ -1,7 +1,7 @@
 """Score saved predictions on windows all three detectors can decide after 3 s.
 
 Run python compare_common.py from main-detection. Outputs are written alongside
-the monitoring-from-start results in outputs/comparison/, with a common_ prefix.
+the monitoring-from-start results in outputs/mmd_no_warmup/comparison/, with a common_ prefix.
 Event delay is measured to the centre of the third confirming window from the
 later of the estimated onset and the common comparison start. The onset guard
 band applies only to window metrics. Scenario early_le_2s pools the four early cuts.
@@ -72,7 +72,7 @@ def common_events(common):
 
 def coverage(frame):
     # The input and common cohort each have the same window keys for every model.
-    cohort = frame.loc[frame.model.eq('Repo-Delta')].copy()
+    cohort = frame.drop_duplicates([*WINDOW_KEYS, 'scenario']).copy()
     cohort['normal_windows_scored'] = ~cohort.near_onset & cohort.label.eq(0)
     cohort['fault_windows_scored'] = ~cohort.near_onset & cohort.label.eq(1)
     return cohort.groupby(['direction', 'seed', 'scenario']).agg(
@@ -98,7 +98,7 @@ def main():
     )
     event_summary['missed_fraction'] = 1 - event_summary.detected_fraction
 
-    out = compare.HERE / 'outputs' / 'comparison'
+    out = compare.OUTPUT
     out.mkdir(parents=True, exist_ok=True)
     availability.to_csv(out / 'common_coverage.csv')
     windows.round(6).to_csv(out / 'common_window_summary.csv')

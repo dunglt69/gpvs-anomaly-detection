@@ -1,10 +1,9 @@
-"""Score every target-side piece in ../outputs/scenarios.csv with every trained seed.
+"""Score the shared target-side pieces with every trained MELD-CNN seed.
 
-For each piece the cohort is every 200-sample window with centre >= S + 0.02 s (S = 0.5 s after the crop start).
-Windows E1 cannot decide yet (fewer than 32 descriptors) are written with decided = False and p_fault = NaN.
+The cohort contains every complete 200-sample window from the crop start.
+Windows with fewer than 32 descriptors are written with decided = False and p_fault = NaN.
 Run: python scenarios.py   ->  <output_dir>/scenarios/<direction>/seed_<k>.csv.gz
 """
-from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -15,27 +14,26 @@ import features as F
 from model import BinaryCNN1D, predict_proba
 from train import load_config, other
 
-COHORT_START = 0.52
-
 
 def main():
     cfg = load_config()
     device = torch.device(cfg['train']['device'] if torch.cuda.is_available() else 'cpu')
     pieces = pd.read_csv(cfg['scenario_file'])
+    cohort_cfg = dict(cfg, start_seconds=0.0)
     for source in ('L', 'M'):
         direction = f'{source}_to_{other(source)}'
         paths = sorted((Path(cfg['output_dir']) / direction).glob('seed_*/checkpoint.pt'))
         if not paths:
             continue
-        bundles = [torch.load(p, map_location='cpu', weights_only=False) for p in paths]
+        bundles = [torch.load(p, map_location='cpu', weights_only=True) for p in paths]
         bank, scaler = bundles[0]['bank'], bundles[0]['scaler']  # source-only and identical across seeds
         models = []
         for b in bundles:
             assert b['bank'] == bank and b['scaler'] == scaler
-            m = BinaryCNN1D(b['in_channels'], cfg['model']['hidden_features'], cfg['model']['dropout'])
+            settings = b['config']['model']
+            m = BinaryCNN1D(b['in_channels'], settings['hidden_features'], settings['dropout'])
             m.load_state_dict(b['model_state'])
             models.append((b['seed'], m.to(device)))
-        cohort_cfg = dict(deepcopy(cfg), start_seconds=COHORT_START)
         frames = {seed: [] for seed, _ in models}
         recs = {}
         for row in pieces[pieces['mode'] == other(source)].itertuples():

@@ -1,14 +1,14 @@
-# E1: causal MMD/Energy + lag channels; 32-step sequences need full history (first decision 0.34 s after S).
+# MELD-CNN uses causal MMD/Energy and lag channels. First decision at about 0.34 s.
 data_dir: ../../data/CSV_Files                          # relative to this file
-onset_file: ../gpvs-fault-detection/results/onsets.csv
-scenario_file: ../outputs/scenarios.csv
-output_dir: ../outputs/E1
+onset_dir: ../outputs/mmd_no_warmup/mmd_onset/gpvs_13ch/onsets
+scenario_file: ../outputs/mmd_no_warmup/scenarios.csv
+output_dir: ../outputs/mmd_no_warmup/E1
 seeds: [0, 1, 2, 3, 4]
 recordings: [0, 1, 2, 3, 5, 6, 7]                      # F4 has no onset
 sample_rate_hz: 10000
-warmup_seconds: 0.5         # 0-0.5 s is warm-up: never used; the system starts at S = 0.5 s
+warmup_seconds: 0.0         # descriptor windows start at the first sample
 startup_seconds: 3.0        # source F0 calibration (bank) uses t >= 3 s only
-start_seconds: 0.5          # first evaluation window centre and earliest lag reference
+start_seconds: 0.0          # earliest evaluation time and lag reference
 onset_guard_seconds: 0.5    # training / window metrics drop |centre - onset| < 0.5 s
 evaluation_window_samples: 200
 evaluation_stride_samples: 200
@@ -32,7 +32,7 @@ model:
   hidden_features: 64
   dropout: 0.1
 train:
-  device: cuda
+  device: cpu
   epochs: 60
   batch_size: 128
   lr: 0.0003

@@ -1,10 +1,9 @@
-"""Compare E1, A2 and Repo-Delta on the shared scenarios.
+"""Compare MELD-CNN, Houqe (Delta), and Houqe (Raw) on the shared scenarios.
 
-Event level (primary): a detection is the first run of K = 3 consecutive fault predictions that starts at or after
-max(onset, S); delay = that window's centre - max(onset, S). A false alarm is such a run that ends before the onset
-(any run in a healthy piece). Window level (secondary): windows within 0.5 s of the onset are dropped.
-Windows a model cannot decide yet count as normal.
-Run: python compare.py  ->  outputs/comparison/
+Window metrics exclude windows whose centres are within 0.5 s of the onset.
+Windows without a decision count as normal. Event metrics use runs of three
+consecutive fault predictions and measure delay from the later of onset and crop start.
+Run: python compare.py  ->  outputs/mmd_no_warmup/comparison/
 """
 from pathlib import Path
 
@@ -12,8 +11,13 @@ import numpy as np
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
-MODELS = {'E1': HERE / 'outputs/E1/scenarios', 'A2': HERE / 'outputs/A2/scenarios',
-          'Repo-Delta': HERE / 'outputs/Hoque/binary_delta/scenarios'}
+RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
+MODELS = {
+    'MELD-CNN': RUN_DIR / 'E1/scenarios',
+    'Houqe (Delta)': RUN_DIR / 'Hoque/binary_delta/scenarios',
+    'Houqe (Raw)': RUN_DIR / 'Hoque/binary_raw/scenarios',
+}
+OUTPUT = RUN_DIR / 'comparison'
 K = 3
 EARLY = ['onset_after_0.5', 'onset_after_1', 'onset_after_1.5', 'onset_after_2']
 
@@ -34,11 +38,11 @@ def load():
     coverage = runs.groupby(['direction', 'seed']).model.nunique()
     if not coverage.eq(len(MODELS)).all():
         raise ValueError('Scenario predictions must cover the same directions and seeds for all models.')
-    # Every model must be scored on the same windows with the same labels.
+    # Compare the same windows, labels, and onset exclusions for every model.
     keys = ['direction', 'piece', 'right_sample_index']
     ref = None
     for (model, seed), g in w.groupby(['model', 'seed']):
-        cohort = g[keys + ['label']].sort_values(keys).reset_index(drop=True)
+        cohort = g[keys + ['label', 'near_onset']].sort_values(keys).reset_index(drop=True)
         if ref is None:
             ref = cohort
         pd.testing.assert_frame_equal(cohort, ref, check_dtype=False)
@@ -88,14 +92,44 @@ def window_metrics(w):
     return pd.DataFrame(rows)
 
 
+def write_healthy_window_metrics(w, out):
+    normal = w.loc[w.scenario.eq('original') & w.label.eq(0)]
+    normal = pd.concat([
+        normal.assign(scope='all_pre_onset'),
+        normal.loc[~normal.near_onset].assign(scope='guard_0.5s'),
+    ], ignore_index=True)
+    normal['cohort'] = np.where(normal.recording.str.startswith('F0'), 'F0', 'prefault_F1_F2_F3_F5_F6_F7')
+    by_seed = normal.groupby(['scope', 'direction', 'model', 'seed', 'cohort', 'recording'], as_index=False).agg(
+        healthy_windows=('label', 'size'), decided_windows=('decided', 'sum'), false_positives=('pred', 'sum'),
+    )
+    by_seed['false_positive_rate'] = by_seed.false_positives / by_seed.healthy_windows
+    by_seed.to_csv(out / 'healthy_fp_by_recording_and_seed.csv', index=False, float_format='%.8f')
+
+    combined = pd.concat([by_seed, by_seed.assign(cohort='all_healthy')], ignore_index=True)
+    combined = pd.concat([combined, combined.assign(direction='both')], ignore_index=True)
+    keys = ['scope', 'direction', 'model', 'cohort']
+    count_columns = ['healthy_windows', 'decided_windows', 'false_positives']
+    for file, groups in (
+        ('healthy_fp_by_recording.csv', by_seed.groupby([*keys, 'recording'])),
+        ('healthy_fp_summary.csv', combined.groupby(keys)),
+    ):
+        counts = groups[count_columns].sum()
+        counts.assign(
+            false_positive_rate=counts.false_positives / counts.healthy_windows,
+            decision_coverage=counts.decided_windows / counts.healthy_windows,
+            false_positives_per_seed=counts.false_positives / groups.seed.nunique(),
+        ).to_csv(out / file, float_format='%.8f')
+
+
 def main():
     w = load()
     ev = events(w)
     win = window_metrics(w)
-    out = HERE / 'outputs/comparison'
+    out = OUTPUT
     out.mkdir(parents=True, exist_ok=True)
     ev.to_csv(out / 'events.csv', index=False)
     win.to_csv(out / 'windows_per_seed.csv', index=False)
+    write_healthy_window_metrics(w, out)
 
     faults = ev[ev.scenario != 'healthy_start']
     det = faults.groupby(['direction', 'scenario', 'model']).agg(
@@ -103,32 +137,20 @@ def main():
     fa = ev[ev.has_before].groupby(['direction', 'scenario', 'model']).false_alarm.mean().rename('false_alarm_events')
     event_summary = det.join(fa, how='outer').round(3)
     event_summary.to_csv(out / 'event_summary.csv')
+    early_summary = faults[faults.scenario.isin(EARLY)].groupby(['direction', 'model']).agg(
+        piece_seed_runs=('detected', 'size'), missed_fraction=('detected', lambda x: 1 - x.mean()),
+        median_delay_s=('delay', 'median'), false_alarm_fraction=('false_alarm', 'mean'),
+    )
+    early_summary.round(6).to_csv(out / 'early_summary.csv')
     window_summary = win.groupby(['direction', 'scenario', 'model'])[
         ['f1', 'precision', 'recall', 'false_alarm']
     ].mean().round(3)
     window_summary.to_csv(out / 'window_summary.csv')
 
-    hyp = []
-    for direction in sorted(ev.direction.unique()):
-        early = faults[(faults.direction == direction) & faults.scenario.isin(EARLY)]
-        s = early.groupby('model').agg(miss=('detected', lambda x: 1 - x.mean()), median_delay=('delay', 'median'))
-        a, r = s.loc['A2'], s.loc['Repo-Delta']
-        hyp.append(dict(direction=direction, hypothesis='H1 early onset (X<=2 s)',
-                        A2=f'miss {a.miss:.3f}, median delay {a.median_delay:.3f} s',
-                        Repo=f'miss {r.miss:.3f}, median delay {r.median_delay:.3f} s',
-                        E1=f'miss {s.loc["E1"].miss:.3f}, median delay {s.loc["E1"].median_delay:.3f} s',
-                        supported=bool(a.median_delay < r.median_delay and a.miss <= r.miss)))
-        fs = win[(win.direction == direction) & (win.scenario == 'faulty_start')].groupby('model').recall.mean()
-        hyp.append(dict(direction=direction, hypothesis='H2 faulty start (window recall)',
-                        A2=f'{fs["A2"]:.3f}', Repo=f'{fs["Repo-Delta"]:.3f}', E1=f'{fs["E1"]:.3f}',
-                        supported=bool(fs['Repo-Delta'] <= .5 and fs['A2'] > fs['Repo-Delta'])))
-    hyp = pd.DataFrame(hyp)
-    hyp.to_csv(out / 'hypotheses.csv', index=False)
     pd.set_option('display.width', 250)
     print('cohort check: all models scored on identical windows and labels\n')
     print(event_summary.to_string(), '\n')
     print(window_summary.to_string(), '\n')
-    print(hyp.to_string(index=False))
 
 
 if __name__ == '__main__':

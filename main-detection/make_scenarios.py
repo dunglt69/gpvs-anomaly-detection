@@ -1,7 +1,8 @@
-"""Generate the shared target-side test pieces in outputs/scenarios.csv.
+"""Generate the shared target-side test pieces for the no-warm-up run.
 
-crop_start is in original file time; the system starts S = crop_start + 0.5 s (warm-up cut);
-onset_in_crop is the fault onset in crop time (NaN for F0). A piece needs >= 1 s of data after S.
+crop_start is the start of the piece in original file time.
+onset_in_crop is the fault onset relative to crop_start (NaN for F0).
+A piece needs at least one second of data after crop_start.
 Run: python make_scenarios.py
 """
 from pathlib import Path
@@ -11,25 +12,36 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / 'data' / 'CSV_Files'
-ONSETS = HERE / 'gpvs-fault-detection/results/onsets.csv'
-OUTPUT = HERE / 'outputs' / 'scenarios.csv'
-WARMUP = 0.5
+RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
+ONSETS = RUN_DIR / 'mmd_onset/gpvs_13ch/onsets'
+OUTPUT = RUN_DIR / 'scenarios.csv'
 RECORDINGS = [f'F{f}{m}' for m in 'LM' for f in (0, 1, 2, 3, 5, 6, 7)]  # F4 has no onset
 
+
+def read_onsets(folder):
+    """Recording -> estimated boundary (original file time, column Time); F0/F4 files are empty."""
+    out = {}
+    for path in sorted(Path(folder).glob('*.csv')):
+        time = pd.read_csv(path).Time
+        if len(time):
+            out[path.stem] = float(time.iloc[0])
+    return out
+
+
 def main():
-    onset = pd.read_csv(ONSETS).set_index('file').onset_t
+    onset = read_onsets(ONSETS)
     rows = []
     for name in RECORDINGS:
         end = pd.read_csv(DATA / f'{name}.csv', usecols=['Time']).Time.iloc[-1]
         healthy = name.startswith('F0')
         if healthy:
-            pieces = [('original', 0.0), *[('healthy_start', s - WARMUP) for s in (2.0, 5.0, 8.0)]]
+            pieces = [('original', 0.0), *[('healthy_start', s) for s in (2.0, 5.0, 8.0)]]
         else:
             t = float(onset[name])
-            pieces = [('original', 0.0), ('faulty_start', t + 1.0 - WARMUP)]
-            pieces.extend((f'onset_after_{x:g}', t - x - WARMUP) for x in (0.5, 1.0, 1.5, 2.0, 3.0))
+            pieces = [('original', 0.0), ('faulty_start', t + 1.0)]
+            pieces.extend((f'onset_after_{x:g}', t - x) for x in (0.5, 1.0, 1.5, 2.0, 3.0))
         for scenario, start in pieces:
-            if end - (start + WARMUP) < 1.0:
+            if end - start < 1.0:
                 continue
             rows.append(dict(scenario=scenario, recording=name, mode=name[2], crop_start=round(start, 6),
                              onset_in_crop=np.nan if healthy else round(float(onset[name]) - start, 6)))

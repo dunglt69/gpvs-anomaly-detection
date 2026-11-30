@@ -8,7 +8,7 @@ import pandas as pd
 
 from binary_delta import (
     BASE_LEN, DEVICE, GUARD, ONSETS, OUT, RAW, SCENARIOS, SEEDS, WARMUP, WIN,
-    read, reference_rows, source_training_data, waveform_windows,
+    read, read_onsets, reference_rows, source_training_data, waveform_windows,
 )
 from repo_cnn import fit, predict_proba
 
@@ -71,7 +71,7 @@ def main():
         parser.error(f'CSV directory not found: {args.raw_dir}')
 
     probe_windows = int(np.floor(args.healthy_seconds / WINDOW_SECONDS + 1e-9))
-    onset = pd.read_csv(ONSETS).set_index('file').onset_t
+    onset = read_onsets(ONSETS)
     pieces = pd.read_csv(SCENARIOS)
     early = pieces[pieces.scenario.isin(EARLY_SCENARIOS)]
     all_metrics, all_skipped = [], []
@@ -85,7 +85,7 @@ def main():
             continue
         x_train, train = source_training_data(source, onset, args.raw_dir)
         for seed in args.seeds:
-            print(f'{direction} seed={seed}: fitting Repo-Delta on mode {source}', flush=True)
+            print(f'{direction} seed={seed}: fitting Houqe (Delta) on mode {source}', flush=True)
             model, mu, sd, classes = fit(x_train, train.label.to_numpy(), seed, DEVICE)
             if list(classes) != [0, 1]:
                 raise ValueError(f'Expected healthy and fault classes in source mode {source}')

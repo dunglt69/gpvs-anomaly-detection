@@ -1,7 +1,7 @@
-"""E1 features: causal MMD/Energy of 20 ms descriptors + lagged-reference MMD -> [140, 32] sequences.
+"""MELD-CNN features: causal MMD/Energy of 20 ms descriptors + lagged-reference MMD -> [140, 32] sequences.
 
 Pipeline (all causal: a value at endpoint e uses samples before e only)
-1. Descriptors on 200-sample windows, hop 100, from 0.5 s after the recording start (warm-up cut):
+1. Descriptors on 200-sample windows, hop 100, from the configured warm-up time (0 s):
    level channels (Ipv Vpv Vdc Iabc If Vabc Vf) -> (mean, std); phases (ia..vc) -> (RMS, mean).
 2. Source F0 bank (from 3 s on): median/MAD scaling, kernel bandwidths, maxima of every score.
 3. Context h compares descriptor windows in [e-2h, e-h) and [e-h, e):

@@ -290,6 +290,8 @@ def main(argv=None, *, plot_only=False):
     parser.add_argument('--config', type=Path, default=Path(__file__).with_name('config.yaml'))
     parser.add_argument('--recordings', nargs='+')
     parser.add_argument('--run-name')
+    parser.add_argument('--warmup-seconds', type=float, help='override the initial duration excluded from the CSVs')
+    parser.add_argument('--output-dir', type=Path, help='override the output directory relative to the working directory')
     if not plot_only:
         parser.add_argument('--overwrite', action='store_true', help='replace an existing run')
     args = parser.parse_args(argv)
@@ -299,6 +301,10 @@ def main(argv=None, *, plot_only=False):
             config['recordings'] = args.recordings
         if args.run_name is not None:
             config['run_name'] = args.run_name
+        if args.warmup_seconds is not None:
+            config['warmup_seconds'] = args.warmup_seconds
+        if args.output_dir is not None:
+            config['output_dir'] = str(args.output_dir.expanduser().resolve())
         validate(config)
         return plot_method(config) if plot_only else run_method(config, overwrite=args.overwrite)
     except (OSError, ValueError) as exc:

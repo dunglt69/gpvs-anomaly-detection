@@ -1,15 +1,31 @@
 # Baseline CNN của Hoque
 
-Hai script dùng CNN 1D từ [mã E3b của Khandoker Samiul Hoque](https://github.com/KhandokerSamiulHoque/gpvs-fault-detection/blob/fefea5a9caee329a17832448c32818b03782b09d/code/11_cnn.py). Bản chuyển thể trong [`repo_cnn.py`](repo_cnn.py) trả về mô hình và tham số chuẩn hóa để có thể xuất xác suất. Xem [giấy phép MIT và thông báo bản quyền gốc](LICENSE).
+`repo_cnn.py` chuyển thể CNN 1D của Hoque và trả về mô hình cùng tham số chuẩn hóa để xuất xác suất từng lớp. [Mã E3b gốc](https://github.com/KhandokerSamiulHoque/gpvs-fault-detection/blob/fefea5a9caee329a17832448c32818b03782b09d/code/11_cnn.py) · [Giấy phép MIT và thông báo bản quyền](LICENSE)
 
-- `reproduce_e3b.py` tái lập phân loại đa lớp trên CPU, với đầu vào raw hoặc delta, và so với `results/cnn_results_seeds.csv` của Hoque. Bản delta lấy tham chiếu trên ba giây đầu của mỗi bản ghi.
-- `binary_delta.py` huấn luyện Repo-Delta với hai lớp normal/fault trên cùng kịch bản với E1 và A2. Cửa sổ có tâm từ ba giây sau S trở đi mới được chấm bởi mô hình. Bộ so sánh tính các cửa sổ chưa có quyết định là normal.
+## Houqe (Delta) và Houqe (Raw) nhị phân
 
-Thực hiện [bước cài đặt, clone và tạo kịch bản](../README.md#cài-đặt-và-chạy-lại), rồi chạy từ thư mục gốc:
+`binary_delta.py` huấn luyện CNN với hai lớp khỏe và lỗi, cùng onset MMD và kịch bản đánh giá như MELD-CNN. Houqe (Raw) dùng trực tiếp dạng sóng 13 tín hiệu. Houqe (Delta) trừ giá trị tham chiếu theo kênh tính từ ba giây đầu của từng đoạn. Cả hai biến thể chuẩn hóa theo thống kê tập nguồn và huấn luyện 15 epoch.
+
+Hai biến thể cùng dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán. Các bảng chính tính cửa sổ chưa có quyết định là khỏe.
+
+Chuẩn bị onset và kịch bản theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Để huấn luyện và kiểm tra trên CPU như lượt đã báo cáo, chạy từ thư mục gốc của repo.
 
 ```sh
-python main-detection/Hoque/reproduce_e3b.py
-python main-detection/Hoque/binary_delta.py
+export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input delta
+CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input raw
 ```
 
-Kết quả E3b ghi vào `main-detection/outputs/Hoque/reproduction_summary.csv`. Kết quả nhị phân nằm trong `main-detection/outputs/Hoque/binary_delta/`. [Xem các bảng đối chiếu](../README.md#kết-quả).
+Dự đoán và chỉ số được lưu theo hướng và seed. [Houqe (Delta)](../outputs/mmd_no_warmup/Hoque/binary_delta/) · [Houqe (Raw)](../outputs/mmd_no_warmup/Hoque/binary_raw/) · [Báo cáo đối chiếu](../RESULTS_MMD.md)
+
+## Tái lập E3b
+
+`reproduce_e3b.py` tái lập phép phân loại đa lớp của Hoque trên CPU với đầu vào raw và delta. Script đối chiếu với `results/cnn_results_seeds.csv` ở bản mã tham chiếu.
+
+```sh
+git clone https://github.com/KhandokerSamiulHoque/gpvs-fault-detection.git main-detection/gpvs-fault-detection
+git -C main-detection/gpvs-fault-detection checkout fefea5a9caee329a17832448c32818b03782b09d
+python main-detection/Hoque/reproduce_e3b.py
+```
+
+Kết quả ghi vào `main-detection/outputs/Hoque/reproduction_summary.csv`.

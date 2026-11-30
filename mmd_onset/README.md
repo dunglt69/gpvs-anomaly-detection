@@ -41,12 +41,12 @@ python -m mmd_onset.plot --recordings F1L F3M --run-name subset
 
 | Đầu ra | Nội dung |
 |---|---|
-| `onsets/<file>.csv` | Tối đa một dòng. `sample_index` và `Time` định vị mốc cuối trong CSV gốc. `elapsed` là thời gian kể từ mẫu đầu tiên trước khi cắt 0,5 s. Các cột `coarse_*` ghi mốc lưới. |
+| `onsets/<file>.csv` | Tối đa một dòng. `sample_index` và `Time` định vị mốc cuối trong CSV gốc. `elapsed` là thời gian kể từ mẫu đầu tiên của bản ghi gốc. Các cột `coarse_*` ghi mốc lưới. |
 | `selection_diagnostics.csv`, `scores/` | Trạng thái từng bản ghi, điểm và ngưỡng, chỉ báo đủ ngữ cảnh và bằng chứng từng nhánh. |
 | `refinement/`, `figures/` | Đường giảm SSE khi tinh chỉnh và đồ thị tín hiệu, điểm số hoặc mốc đã chọn. |
 | `reference_models.yaml`, `config_used.yaml`, `source_snapshot/` | Tham số hiệu chỉnh theo F0, cấu hình và mã chạy của lượt xuất. |
 
-`run.py` ước lượng onset. `plot.py` vẽ lại từ đầu ra đã lưu. Cả hai kiểm tra tọa độ mốc theo CSV gốc. Thí nghiệm nhị phân [E1/A2](../main-detection/README.md) dùng bảng onset tham chiếu của Hoque để tái lập kết quả đã báo cáo.
+`run.py` ước lượng onset. `plot.py` vẽ lại từ đầu ra đã lưu. Cả hai kiểm tra tọa độ mốc theo CSV gốc. Thí nghiệm MELD-CNN nhị phân dùng cột `Time` của lượt MMD với `--warmup-seconds 0`. [Cách chạy cho MELD-CNN](../main-detection/README.md#cài-đặt-và-chạy-lại)
 
 ## Đối chiếu với công trình trước
 

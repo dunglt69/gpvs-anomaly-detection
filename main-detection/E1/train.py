@@ -1,4 +1,4 @@
-"""Train E1 (binary normal/fault) cross-mode: fit on one mode, test on the original recordings of the other.
+"""Train MELD-CNN (binary normal/fault) cross-mode: fit on one mode, test on the original recordings of the other.
 
 Run: python train.py [--directions L M] [--seeds 0 1 2 3 4]
 Writes <output_dir>/<L_to_M|M_to_L>/seed_<k>/{checkpoint.pt, history.csv, predictions.csv, metrics.json}
@@ -24,13 +24,24 @@ HERE = Path(__file__).resolve().parent
 
 def load_config(path=HERE / 'config.yaml'):
     cfg = yaml.safe_load(Path(path).read_text())
-    for key in ('data_dir', 'onset_file', 'scenario_file', 'output_dir'):
+    for key in ('data_dir', 'onset_dir', 'scenario_file', 'output_dir'):
         cfg[key] = str((Path(path).parent / cfg[key]).resolve())
     return cfg
 
 
 def other(mode):
     return 'M' if mode == 'L' else 'L'
+
+
+def read_onsets(folder):
+    """Recording -> estimated boundary (original file time, column Time) from an mmd_onset onsets/ folder.
+    Recordings without a boundary (F0, F4) have an empty file and are left out."""
+    out = {}
+    for path in sorted(Path(folder).glob('*.csv')):
+        time = pd.read_csv(path).Time
+        if len(time):
+            out[path.stem] = float(time.iloc[0])
+    return out
 
 
 def build_inputs(recs, bank, scaler, cfg, onsets):
@@ -43,7 +54,7 @@ def build_inputs(recs, bank, scaler, cfg, onsets):
 
 def prepare_direction(cfg, source):
     folder = Path(cfg['data_dir'])
-    onset_table = pd.read_csv(cfg['onset_file']).set_index('file').onset_t
+    onset_table = read_onsets(cfg['onset_dir'])
     names = {m: [f'F{f}{m}' for f in cfg['recordings']] for m in (source, other(source))}
     onsets = {n: float(onset_table[n]) for m in names for n in names[m] if not n.startswith('F0')}
     recs = {n: F.read_recording(folder / f'{n}.csv', cfg) for m in names for n in names[m]}
