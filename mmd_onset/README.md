@@ -27,7 +27,7 @@ Phương pháp tìm hồi cứu một mốc chuyển tiếp cho mỗi bản ghi 
 
 ## Chạy và đọc đầu ra
 
-Cài thư viện và đặt dữ liệu theo [README chính](../README.md). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds` bằng 0 để giữ dữ liệu từ mẫu đầu. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
+Cài thư viện và đặt dữ liệu theo [README tiếng Việt](../README.vi.md#cài-đặt-môi-trường). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds` bằng 0 để giữ dữ liệu từ mẫu đầu. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
 
 ```sh
 python -m mmd_onset.run

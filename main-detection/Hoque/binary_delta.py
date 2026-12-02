@@ -5,7 +5,7 @@ With --raw-from-start, Raw uses every complete window. The original Raw
 comparison uses the same start time as Delta. Training excludes F4 and
 windows whose centres are within 0.5 s of the onset.
 
-Run: python binary_delta.py [--input {delta,raw}] [--raw-from-start]
+Run: python binary_delta.py [--input {delta,raw}] [--raw-from-start] [--evaluate-only]
 """
 import argparse
 import json
@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from repo_cnn import SIGNALS, WIN, fit, predict_proba
+from repo_cnn import CNN, SIGNALS, WIN, fit, predict_proba
 
 HERE = Path(__file__).resolve().parent
 RAW = HERE.parents[1] / 'data' / 'CSV_Files'
@@ -43,9 +43,11 @@ def read(name, raw_dir=RAW):
     return d.Time.to_numpy(), d[SIGNALS].to_numpy(np.float32)
 
 
-def waveform_windows(times, values, crop_start=0.0):
+def waveform_windows(times, values, crop_start=0.0, *, crop_end=None):
     """Return raw non-overlapping windows and their positions relative to the crop."""
     keep = times >= crop_start
+    if crop_end is not None:
+        keep &= times < crop_end
     t, v = times[keep] - times[keep][0], values[keep]
     starts = np.arange(0, len(t) - WIN + 1, WIN)
     center = t[starts + WIN // 2]
@@ -59,9 +61,10 @@ def reference_rows(center):
     return (center >= WARMUP) & (center < WARMUP + BASE_LEN)
 
 
-def windows(times, values, crop_start=0.0, onset=None, *, input_kind='delta', raw_from_start=False):
+def windows(times, values, crop_start=0.0, onset=None, *, crop_end=None,
+            input_kind='delta', raw_from_start=False):
     """Return waveform inputs and shared window labels."""
-    x, starts, center = waveform_windows(times, values, crop_start)
+    x, starts, center = waveform_windows(times, values, crop_start, crop_end=crop_end)
     if input_kind == 'delta':
         base_rows = reference_rows(center)
         x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
@@ -96,12 +99,77 @@ def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta', raw_fr
     return np.concatenate(xs), pd.concat(metadata, ignore_index=True)
 
 
+def train_direction(output, direction, source_data, target_data, options):
+    xs, ms = source_data
+    xt, mt = target_data
+    models, rows = [], []
+    for seed in SEEDS:
+        model, mu, sd, classes = fit(xs, ms.label.to_numpy(), seed, DEVICE)
+        assert list(classes) == [0, 1]
+        prob = predict_proba(model, mu, sd, xt, DEVICE)[:, 1]
+        out = output / direction / f'seed_{seed}'
+        out.mkdir(parents=True, exist_ok=True)
+        torch.save(dict(model_state={k: v.cpu() for k, v in model.state_dict().items()},
+                        mean=torch.from_numpy(mu), std=torch.from_numpy(sd), classes=classes.tolist(),
+                        direction=direction, seed=seed, **options), out / 'checkpoint.pt')
+        mt.assign(p_fault=prob, predicted=(prob >= .5).astype(int)).to_csv(out / 'predictions.csv', index=False)
+        r = dict(direction=direction, seed=seed, n_train=len(xs), n_test=len(xt),
+                 **metrics(mt.label.to_numpy(), (prob >= .5).astype(int), prob))
+        (out / 'metrics.json').write_text(json.dumps(r, indent=1))
+        rows.append(r)
+        models.append((seed, model, mu, sd))
+        print(f'{direction} seed={seed} F1={r["f1"]:.4f} recall={r["recall"]:.4f} false_alarm={r["false_alarm_rate"]:.4f}',
+              flush=True)
+    return models, rows
+
+
+def load_models(output, direction, options):
+    paths = sorted((output / direction).glob('seed_*/checkpoint.pt'))
+    if not paths:
+        raise FileNotFoundError(f'No checkpoints in {output / direction}. Train this variant first.')
+    models = []
+    for path in paths:
+        bundle = torch.load(path, map_location='cpu', weights_only=True)
+        if bundle['direction'] != direction or any(bundle[k] != v for k, v in options.items()):
+            raise ValueError(f'Checkpoint settings do not match the evaluation in {path}')
+        model = CNN(len(SIGNALS), len(bundle['classes'])).to(DEVICE)
+        model.load_state_dict(bundle['model_state'])
+        model.eval()
+        models.append((bundle['seed'], model, bundle['mean'].numpy(), bundle['std'].numpy()))
+    return models
+
+
+def score_scenarios(output, direction, pieces, models, options):
+    frames = {seed: [] for seed, *_ in models}
+    cache = {}
+    for row in pieces.itertuples():
+        if row.recording not in cache:
+            cache[row.recording] = read(row.recording)
+        onset = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
+        end = getattr(row, 'crop_end', np.nan)
+        x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=onset,
+                          crop_end=None if np.isnan(end) else end, **options)
+        for seed, model, mu, sd in models:
+            prob = predict_proba(model, mu, sd, x, DEVICE)[:, 1]
+            frames[seed].append(meta.assign(
+                recording=row.recording, piece=row.piece, scenario=row.scenario,
+                p_fault=np.where(meta.decided, prob, np.nan),
+                time_since_start=meta.center_time - WARMUP,
+                onset_since_start=np.nan if onset is None else onset - WARMUP))
+    sc = output / 'scenarios' / direction
+    sc.mkdir(parents=True, exist_ok=True)
+    for seed, parts in frames.items():
+        pd.concat(parts, ignore_index=True).to_csv(sc / f'seed_{seed}.csv.gz', index=False)
+    print(f'{direction}: {len(models)} seeds, {len(pieces)} pieces', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', choices=('delta', 'raw'), default='delta')
     parser.add_argument('--raw-from-start', action='store_true', help='train and score Raw from the first complete window')
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scenario-file', type=Path, default=SCENARIOS)
+    parser.add_argument('--evaluate-only', action='store_true', help='Score the scenarios with saved checkpoints')
     args = parser.parse_args()
     input_kind = args.input
     if args.raw_from_start and input_kind != 'raw':
@@ -110,49 +178,21 @@ def main():
     output = args.output_dir or default_output
     options = dict(input_kind=input_kind, raw_from_start=args.raw_from_start)
     print(f'Hoque ({input_kind.title()}), {DEVICE}, {torch.get_num_threads()} PyTorch threads', flush=True)
-    onset = read_onsets(ONSETS)
     pieces = pd.read_csv(args.scenario_file)
-    data = {mode: source_training_data(mode, onset, **options) for mode in 'LM'}
+    if not args.evaluate_only:
+        onset = read_onsets(ONSETS)
+        data = {mode: source_training_data(mode, onset, **options) for mode in 'LM'}
     rows = []
     for source, target in (('L', 'M'), ('M', 'L')):
         direction = f'{source}_to_{target}'
-        xs, ms = data[source]
-        xt, mt = data[target]
-        models = []
-        for seed in SEEDS:
-            model, mu, sd, classes = fit(xs, ms.label.to_numpy(), seed, DEVICE)
-            assert list(classes) == [0, 1]
-            prob = predict_proba(model, mu, sd, xt, DEVICE)[:, 1]
-            out = output / direction / f'seed_{seed}'
-            out.mkdir(parents=True, exist_ok=True)
-            torch.save(dict(model_state={k: v.cpu() for k, v in model.state_dict().items()},
-                            mean=torch.from_numpy(mu), std=torch.from_numpy(sd), classes=classes.tolist(),
-                            direction=direction, seed=seed, **options), out / 'checkpoint.pt')
-            mt.assign(p_fault=prob, predicted=(prob >= .5).astype(int)).to_csv(out / 'predictions.csv', index=False)
-            r = dict(direction=direction, seed=seed, n_train=len(xs), n_test=len(xt),
-                     **metrics(mt.label.to_numpy(), (prob >= .5).astype(int), prob))
-            (out / 'metrics.json').write_text(json.dumps(r, indent=1))
-            rows.append(r)
-            models.append((seed, model, mu, sd))
-            print(f'{direction} seed={seed} F1={r["f1"]:.4f} recall={r["recall"]:.4f} false_alarm={r["false_alarm_rate"]:.4f}', flush=True)
-        # scenarios on the target mode
-        frames = {seed: [] for seed, *_ in models}
-        cache = {}
-        for row in pieces[pieces['mode'] == target].itertuples():
-            if row.recording not in cache:
-                cache[row.recording] = read(row.recording)
-            o = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
-            x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=o, **options)
-            for seed, model, mu, sd in models:
-                prob = predict_proba(model, mu, sd, x, DEVICE)[:, 1]
-                frames[seed].append(meta.assign(
-                    recording=row.recording, piece=row.piece, scenario=row.scenario,
-                    p_fault=np.where(meta.decided, prob, np.nan),
-                    time_since_start=meta.center_time - WARMUP, onset_since_start=np.nan if o is None else o - WARMUP))
-        sc = output / 'scenarios' / direction
-        sc.mkdir(parents=True, exist_ok=True)
-        for seed, parts in frames.items():
-            pd.concat(parts, ignore_index=True).to_csv(sc / f'seed_{seed}.csv.gz', index=False)
+        if args.evaluate_only:
+            models = load_models(output, direction, options)
+        else:
+            models, metrics_rows = train_direction(output, direction, data[source], data[target], options)
+            rows.extend(metrics_rows)
+        score_scenarios(output, direction, pieces[pieces['mode'] == target], models, options)
+    if args.evaluate_only:
+        return
     frame = pd.DataFrame(rows)
     summary = frame.groupby('direction')[['f1', 'macro_f1', 'recall', 'false_alarm_rate', 'auroc']].agg(['mean', 'std'])
     summary.columns = ['_'.join(c) for c in summary.columns]

@@ -1,10 +1,10 @@
-# E1: xử lý dữ liệu đầu vào, từng bước
+# Tiền xử lý dữ liệu đầu vào cho MELD-CNN
 
 ![Kiến trúc xử lý dữ liệu đầu vào E1: hai nhánh đặc trưng, hiệu chỉnh nguồn và kích thước tensor](assets/preprocessing/00-architecture.png)
 
 *Đọc hình từ trên xuống. Mũi tên liền là dữ liệu chính; mũi tên đứt là bank/scaler nguồn đi kèm. Hai nhánh MMD/Energy và lag xử lý riêng rồi mới ghép; metadata được giữ riêng khỏi tensor đầu vào CNN.*
 
-Tài liệu này chỉ giải thích cách E1 biến dữ liệu cảm biến thành đầu vào cho mô hình. Chưa bàn đến kiến trúc CNN hoặc cách huấn luyện mạng.
+Tài liệu này giải thích cách MELD-CNN biến dữ liệu cảm biến thành đầu vào cho mô hình. Các sơ đồ dùng tên E1 trước đây của MELD-CNN.
 
 **Đích cuối cùng:** một mẫu đầu vào là bảng **140 hàng đặc trưng × 32 cột thời gian**, viết là `[140,32]`.
 

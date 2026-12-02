@@ -2,7 +2,7 @@
 data_dir: ../../data/CSV_Files                          # relative to this file
 onset_dir: ../../outputs/mmd_onset/gpvs_13ch_no_warmup/onsets
 scenario_file: ../outputs/mmd_no_warmup/scenarios.csv
-output_dir: ../outputs/mmd_no_warmup/E1
+output_dir: ../outputs/mmd_no_warmup/MELD-CNN
 seeds: [0, 1, 2, 3, 4]
 recordings: [0, 1, 2, 3, 5, 6, 7]                      # F4 has no onset
 sample_rate_hz: 10000

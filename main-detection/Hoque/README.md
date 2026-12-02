@@ -6,7 +6,7 @@
 
 `binary_delta.py` huấn luyện CNN với hai lớp khỏe và lỗi, cùng onset MMD và kịch bản đánh giá như MELD-CNN. Hoque (Raw) dùng trực tiếp dạng sóng 13 tín hiệu. Hoque (Delta) trừ giá trị tham chiếu theo kênh tính từ ba giây đầu của từng đoạn. Cả hai biến thể chuẩn hóa theo thống kê tập nguồn và huấn luyện 15 epoch.
 
-Hai biến thể cùng dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán. Các bảng chính tính cửa sổ chưa có quyết định là khỏe.
+Các lệnh dưới đây dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán cả hai biến thể. Bảng điểm của lượt này tính cửa sổ chưa có quyết định là khỏe.
 
 Chuẩn bị onset và kịch bản theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Để huấn luyện và kiểm tra trên CPU như lượt đã báo cáo, chạy từ thư mục gốc của repo.
 
@@ -19,6 +19,8 @@ CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input raw
 Dự đoán và chỉ số được lưu theo hướng và seed trong `main-detection/outputs/mmd_no_warmup/Hoque/`. [Báo cáo đối chiếu](../RESULTS_MMD.md)
 
 Lượt huấn luyện lại dùng `--raw-from-start` cho Hoque (Raw) để đưa cửa sổ hoàn chỉnh đầu tiên vào train và suy luận. Hoque (Delta) dùng mốc 3 giây. [Lệnh chạy cả ba mô hình](../README.md#huấn-luyện-lại-và-so-sánh-theo-thời-điểm-dự-đoán)
+
+Để chấm kịch bản bằng checkpoint đã lưu, thêm `--evaluate-only` vào lệnh chạy của biến thể tương ứng. Cờ `--output-dir` chỉ đến thư mục chứa checkpoint và `--scenario-file` chỉ đến danh sách đoạn cần chấm.
 
 ## Tái lập E3b
 

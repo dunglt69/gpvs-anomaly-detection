@@ -10,20 +10,30 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from make_scenarios import FAULT_CROPS
+
 HERE = Path(__file__).resolve().parent
 RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
 MODELS = {
-    'MELD-CNN': RUN_DIR / 'E1/scenarios',
+    'MELD-CNN': RUN_DIR / 'MELD-CNN/scenarios',
     'Hoque (Delta)': RUN_DIR / 'Hoque/binary_delta/scenarios',
     'Hoque (Raw)': RUN_DIR / 'Hoque/binary_raw/scenarios',
 }
 OUTPUT = RUN_DIR / 'comparison'
 K = 3
-EARLY = ['onset_after_0.5', 'onset_after_1', 'onset_after_1.5', 'onset_after_2']
+EARLY = tuple(FAULT_CROPS)
+
+
+def model_paths(run_dir):
+    paths = {name: run_dir / path.relative_to(RUN_DIR) for name, path in MODELS.items()}
+    legacy = run_dir / 'E1/scenarios'
+    if not paths['MELD-CNN'].is_dir() and legacy.is_dir():
+        paths['MELD-CNN'] = legacy
+    return paths
 
 
 def load(models=None):
-    models = MODELS if models is None else models
+    models = model_paths(RUN_DIR) if models is None else models
     frames = []
     for model, root in models.items():
         paths = sorted(root.glob('*/seed_*.csv.gz'))

@@ -1,6 +1,6 @@
 # Mô hình phát hiện lỗi MELD-CNN
 
-MELD-CNN phân loại từng cửa sổ thành khỏe hoặc lỗi. Thí nghiệm dùng đủ 13 tín hiệu ở 10 kHz của GPVS-Faults. Mỗi chế độ IPPT (L) hoặc MPPT (M) lần lượt làm nguồn huấn luyện, với chế độ còn lại làm đích kiểm tra. [Cấu hình MELD-CNN](E1/config.yaml) · [Kết quả và kịch bản](RESULTS_MMD.md)
+MELD-CNN phân loại từng cửa sổ thành khỏe hoặc lỗi. Thí nghiệm dùng đủ 13 tín hiệu ở 10 kHz của GPVS-Faults. Mỗi chế độ IPPT (L) hoặc MPPT (M) lần lượt làm nguồn huấn luyện, với chế độ còn lại làm đích kiểm tra. [Cấu hình MELD-CNN](MELD-CNN/config.yaml) · [Kết quả và kịch bản](RESULTS_MMD.md)
 
 ## Dữ liệu và nhãn
 
@@ -47,6 +47,6 @@ Mỗi residual block dùng hai convolution kernel 3 và một nhánh tắt. Mô 
 
 Mỗi hướng chạy trên CPU với seed 0–4, 60 epoch và batch size 128. MELD-CNN dùng cross-entropy với trọng số nghịch tần suất lớp, AdamW với learning rate 0,0003 và weight decay 0,0001, lịch cosine, và cắt norm gradient ở 1,0. Feature dropout xác suất 0,1 áp dụng đồng thời lên nhóm bảy điểm MMD/Energy của từng tín hiệu trong 32 bước.
 
-Tham số hiệu chỉnh và scaler được cố định sau khi fit trên chế độ nguồn. Mỗi seed lưu checkpoint ở epoch 60. Các bảng đối chiếu trên kịch bản tính cửa sổ chưa đủ lịch sử để dự đoán là khỏe. [Mã mô hình](E1/model.py) · [Hướng dẫn chạy](README.md#cài-đặt-và-chạy-lại)
+Tham số hiệu chỉnh và scaler được cố định sau khi fit trên chế độ nguồn. Mỗi seed lưu checkpoint ở epoch 60. Lượt đối chiếu trước tính cửa sổ chưa đủ lịch sử để dự đoán là khỏe. Lượt chấm theo thời điểm có dự đoán lấy các cửa sổ đã có đầu ra của mô hình. [Mã mô hình](MELD-CNN/model.py) · [Hướng dẫn chạy](README.md#cài-đặt-và-chạy-lại)
 
 Mỗi loại lỗi có một bản ghi trong mỗi chế độ. Các kịch bản lỗi xuất hiện sớm lấy từ bản ghi cắt, nên phản ánh lịch sử quan sát ngắn tại điểm bắt đầu đoạn. Lệnh chạy lưu danh sách kịch bản trong `scenarios.csv` của từng lượt.

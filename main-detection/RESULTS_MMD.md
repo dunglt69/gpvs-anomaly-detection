@@ -1,6 +1,6 @@
 # Kết quả phát hiện lỗi GPVS với onset MMD
 
-Trên bản ghi gốc, MELD-CNN đạt F1 lớp lỗi cao nhất ở cả hai hướng kiểm tra. Khi gộp toàn bộ cửa sổ khỏe, MELD-CNN báo nhầm 2,52%, Hoque (Delta) báo nhầm 14,32% và Hoque (Raw) báo nhầm 54,21%.
+Trên bản ghi gốc, MELD-CNN đạt F1 lớp lỗi cao nhất ở cả hai hướng kiểm tra. Lượt đối chiếu trước ghi nhận tỷ lệ báo nhầm trên toàn bộ cửa sổ khỏe của bản ghi gốc là 2,52% với MELD-CNN, 14,32% với Hoque (Delta) và 54,21% với Hoque (Raw).
 
 Các bảng in đậm giá trị tốt nhất trong cùng hướng và kịch bản. F1, precision và recall lấy giá trị cao nhất. Tỷ lệ báo nhầm (FPR) lấy giá trị thấp nhất.
 
@@ -27,7 +27,7 @@ Huấn luyện và bảng chỉ số này loại các cửa sổ có tâm cách 
 
 Checkpoint, dự đoán và chỉ số từng seed của lượt này được lưu cục bộ trong `main-detection/outputs/mmd_no_warmup/`.
 
-## Báo nhầm trên F0 và phần khỏe trước onset
+## Báo nhầm trên bản ghi gốc của lượt đối chiếu trước
 
 Phép đo này dùng toàn bộ cửa sổ F0 và toàn bộ cửa sổ có tâm trước onset của F1, F2, F3, F5, F6 và F7 trên bản ghi gốc. Mỗi ô ghi số báo nhầm trên số cửa sổ khỏe, gộp theo 5 seed dùng cùng tập test.
 
@@ -47,19 +47,7 @@ Trên F0, MELD-CNN có FPR thấp nhất ở cả hai hướng. Hoque (Delta) c�
 
 ## Kịch bản cắt đoạn trên chế độ đích
 
-Có 89 đoạn test, gồm bản ghi gốc và các đoạn cắt có ít nhất 1 giây dữ liệu. Các đoạn có lỗi được cắt để onset xuất hiện sau 0,5 đến 3 giây hoặc để lỗi đã xuất hiện khi đoạn bắt đầu (`faulty_start`). Các đoạn khỏe (`healthy_start`) lấy từ F0, bắt đầu ở giây 2, 5 hoặc 8.
-
-Bảng ghi recall trên các kịch bản có lỗi và FPR của kịch bản bắt đầu khỏe. Chỉ số được tính theo cửa sổ, lấy trung bình qua các seed và áp dụng vùng loại trừ ±0,5 giây quanh onset.
-
-| Kịch bản | L→M MELD-CNN | L→M Hoque (Delta) | L→M Hoque (Raw) | M→L MELD-CNN | M→L Hoque (Delta) | M→L Hoque (Raw) |
-|---|---:|---:|---:|---:|---:|---:|
-| Onset sau 0,5 s | 46,4% | 32,6% | **52,4%** | **45,1%** | 31,2% | 43,0% |
-| Onset sau 1 s | 58,7% | 38,1% | **63,1%** | **59,8%** | 36,7% | 51,3% |
-| Onset sau 1,5 s | **76,5%** | 48,6% | 73,7% | **71,7%** | 44,2% | 59,8% |
-| Onset sau 2 s | **85,3%** | 60,8% | 84,3% | **77,8%** | 51,9% | 68,5% |
-| Onset sau 3 s | 94,8% | 73,0% | **95,0%** | **86,0%** | 61,7% | 77,8% |
-| Lỗi có sẵn khi bắt đầu | **36,9%** | 23,1% | 31,8% | **30,9%** | 21,3% | 24,4% |
-| Bắt đầu khỏe (FPR) | 0,7% | **0,0%** | 39,4% | **0,3%** | 16,4% | 42,0% |
+Tập kiểm tra gồm 68 đoạn đích. Trong đó có 14 bản ghi gốc, 36 đoạn có onset ở giây thứ 1, 1,5 hoặc 2 tính từ đầu đoạn và 18 đoạn khỏe. Nhóm đoạn khỏe gồm 6 đoạn F0 và 12 đoạn từ mẫu đầu đến trước mốc cách onset 0,5 giây của F1, F2, F3, F5, F6 và F7 ở hai chế độ. Các đoạn này dùng để tính FPR. [F1 theo kịch bản](../README.vi.md#kết-quả-trên-các-kịch-bản)
 
 ## Lượt huấn luyện lại theo thời điểm có dự đoán
 
@@ -90,5 +78,18 @@ Bảng dùng cùng các mô hình đã huấn luyện. Cửa sổ được chấ
 | MPPT → IPPT | MELD-CNN | 3393 | **0,949** | **0,992** | **0,910** | **0,4%** |
 | MPPT → IPPT | Hoque (Delta) | 3393 | 0,592 | 0,589 | 0,678 | 36,4% |
 | MPPT → IPPT | Hoque (Raw) | 3393 | 0,591 | 0,522 | 0,819 | 56,2% |
+
+### Tỷ lệ báo nhầm trên các đoạn khỏe
+
+Các chỉ số tính trên tập đoạn khỏe gộp từ F0 và phần trước onset trong các bản ghi đích.
+
+| Hướng train → test | Mô hình | FPR từ lúc có dự đoán | FPR chung từ 3 s |
+|---|---|---:|---:|
+| IPPT → MPPT | MELD-CNN | 2,0% | 3,0% |
+| IPPT → MPPT | Hoque (Delta) | **0,7%** | **0,7%** |
+| IPPT → MPPT | Hoque (Raw) | 97,0% | 96,0% |
+| MPPT → IPPT | MELD-CNN | **1,9%** | **0,3%** |
+| MPPT → IPPT | Hoque (Delta) | 32,3% | 32,3% |
+| MPPT → IPPT | Hoque (Raw) | 55,0% | 53,8% |
 
 Khi chạy lại, bảng theo seed và theo kịch bản được tạo trong `main-detection/outputs/mmd_model_start/comparison/`. [Mã huấn luyện lại](retrain.py)

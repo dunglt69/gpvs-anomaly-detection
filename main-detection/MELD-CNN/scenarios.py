@@ -45,7 +45,8 @@ def main():
         for row in pieces[pieces['mode'] == other(source)].itertuples():
             if row.recording not in recs:
                 recs[row.recording] = F.read_recording(Path(cfg['data_dir']) / f'{row.recording}.csv', cfg)
-            piece = F.crop(recs[row.recording], row.crop_start)
+            end = getattr(row, 'crop_end', np.nan)
+            piece = F.crop(recs[row.recording], row.crop_start, None if np.isnan(end) else end)
             onset = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
             cohort = F.window_metadata(piece, cohort_cfg, onset)
             base, lag, meta = F.raw_sequences(piece, bank, cfg)  # label-free

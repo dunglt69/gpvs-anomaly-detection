@@ -48,10 +48,29 @@ def table(summary):
     return '\n'.join(f'| {" | ".join(row)} |' for row in rows)
 
 
+def healthy_table(own_start, from_three):
+    rows = [
+        ['Hướng train → test', 'Mô hình', 'FPR từ lúc có dự đoán', 'FPR chung từ 3 s'],
+        ['---', '---', '---:', '---:'],
+    ]
+    summaries = [frame.loc[frame.scenario.eq('healthy_start')] for frame in (own_start, from_three)]
+    for direction, label in DIRECTIONS.items():
+        rates = [frame.loc[frame.direction.eq(direction)].set_index('model').false_alarm
+                 for frame in summaries]
+        for model in compare.MODELS:
+            cells = [label, model]
+            for rate in rates:
+                if model not in rate:
+                    cells.append('—')
+                    continue
+                formatted = f'{rate[model]:.1%}'.replace('.', ',')
+                cells.append(f'**{formatted}**' if rate[model] == rate.min() else formatted)
+            rows.append(cells)
+    return '\n'.join(f'| {" | ".join(row)} |' for row in rows)
+
+
 def write_comparison(run_dir):
-    model_paths = {name: run_dir / path.relative_to(compare.RUN_DIR)
-                   for name, path in compare.MODELS.items()}
-    predictions = compare.load(model_paths)
+    predictions = compare.load(compare.model_paths(run_dir))
     raw = predictions.loc[predictions.model.eq('Hoque (Raw)')]
     if not raw.decided.all() or raw.p_fault.isna().any():
         raise ValueError('Hoque (Raw) must have a prediction from the first complete window. Run retrain.py.')
@@ -61,6 +80,10 @@ def write_comparison(run_dir):
     output.mkdir(parents=True, exist_ok=True)
     own_start = summarize(available, output, 'model_start')
     from_three = summarize(shared, output, 'from_3s')
+    healthy_pieces = predictions.loc[predictions.scenario.eq('healthy_start'),
+                                     ['direction', 'piece', 'recording']].drop_duplicates()
+    n_f0 = healthy_pieces.recording.str.startswith('F0').sum()
+    n_prefault = len(healthy_pieces) - n_f0
 
     report = run_dir / 'RESULTS.md'
     report.write_text(
@@ -81,6 +104,10 @@ def write_comparison(run_dir):
         'Bảng dùng cùng các mô hình đã huấn luyện. Cửa sổ được chấm nếu tâm nằm từ giây '
         'thứ 3 và cả ba mô hình có dự đoán trên cửa sổ đó.\n\n'
         f'{table(from_three)}\n\n'
+        '## Tỷ lệ báo nhầm trên các đoạn khỏe\n\n'
+        f'Tập đánh giá gồm {n_f0} đoạn F0 và {n_prefault} đoạn khỏe trước onset '
+        'từ các bản ghi đích.\n\n'
+        f'{healthy_table(own_start, from_three)}\n\n'
         '[Từng kịch bản từ lúc có dự đoán](comparison/model_start_window_summary.csv) · '
         '[Từng kịch bản từ giây thứ 3](comparison/from_3s_window_summary.csv)\n',
         encoding='utf-8',

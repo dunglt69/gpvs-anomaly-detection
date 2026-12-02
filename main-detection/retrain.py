@@ -23,9 +23,9 @@ def run_script(script, args, output, log_name, env):
 
 
 def train_meld(output, scenarios, env):
-    args = ['--output-dir', output / 'E1']
-    run_script('E1/train.py', args, output, 'meld_train', env)
-    run_script('E1/scenarios.py', [*args, '--scenario-file', scenarios], output, 'meld_test', env)
+    args = ['--output-dir', output / 'MELD-CNN']
+    run_script('MELD-CNN/train.py', args, output, 'meld_train', env)
+    run_script('MELD-CNN/scenarios.py', [*args, '--scenario-file', scenarios], output, 'meld_test', env)
 
 
 def run(output):

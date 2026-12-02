@@ -11,7 +11,7 @@ F1 lớp lỗi được tính trên các cửa sổ 20 ms của bản ghi đích
 | L→M | **0,948** | 0,920 | 0,522 |
 | M→L | **0,925** | 0,592 | 0,491 |
 
-Mười checkpoint MELD-CNN được lưu cục bộ cùng dự đoán và chỉ số từng seed trong `main-detection/outputs/mmd_no_warmup/E1/`. [Báo cáo đầy đủ](RESULTS_MMD.md) · [Chi tiết mô hình](docs.md)
+Mười checkpoint MELD-CNN được lưu cục bộ cùng dự đoán và chỉ số từng seed trong `main-detection/outputs/mmd_no_warmup/MELD-CNN/`. [Báo cáo đầy đủ](RESULTS_MMD.md) · [Chi tiết mô hình](docs.md)
 
 ## Huấn luyện lại và so sánh theo thời điểm dự đoán
 
@@ -29,7 +29,7 @@ Lượt đầu ghi vào `main-detection/outputs/mmd_model_start/`. Các lượt 
 
 ## Cài đặt và chạy lại
 
-Cài thư viện và đặt dữ liệu theo [README chính](../README.md). MELD-CNN và hai baseline cùng đọc mốc của lượt MMD giữ dữ liệu từ mẫu đầu tại `outputs/mmd_onset/gpvs_13ch_no_warmup/onsets/`.
+Cài thư viện và đặt dữ liệu theo [README tiếng Việt](../README.vi.md#cài-đặt-môi-trường). MELD-CNN và hai baseline cùng đọc mốc của lượt MMD giữ dữ liệu từ mẫu đầu tại `outputs/mmd_onset/gpvs_13ch_no_warmup/onsets/`.
 
 Để chuẩn bị dữ liệu từ đầu, chạy các lệnh sau từ thư mục gốc của repo.
 
@@ -38,20 +38,20 @@ python -m mmd_onset.run
 python main-detection/make_scenarios.py
 ```
 
-Cấu hình MELD-CNN dùng CPU. `train.py` huấn luyện các seed còn thiếu checkpoint. `scenarios.py` chấm 89 đoạn đích bằng các checkpoint đã lưu.
+Cấu hình MELD-CNN dùng CPU. `train.py` huấn luyện các seed còn thiếu checkpoint. `scenarios.py` dùng checkpoint để chấm 68 đoạn đích, gồm 14 bản ghi gốc, 36 đoạn có onset ở giây thứ 1, 1,5 hoặc 2 tính từ đầu đoạn và 18 đoạn khỏe từ F0 và phần trước onset của các bản ghi đích.
 
 ```sh
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
-python main-detection/E1/train.py
-python main-detection/E1/scenarios.py
+python main-detection/MELD-CNN/train.py
+python main-detection/MELD-CNN/scenarios.py
 ```
 
-Dùng `python main-detection/compare.py` để tính lại các bảng chính từ dự đoán đã lưu. [Hướng dẫn chạy Hoque (Delta) và Hoque (Raw)](Hoque/README.md)
+Các lệnh trên dùng thư mục `outputs/mmd_no_warmup/` của lượt đối chiếu trước. Để làm mới hai bảng của lượt chính từ dự đoán đã lưu, chạy `python main-detection/compare_starts.py main-detection/outputs/mmd_model_start`. [Lệnh chạy từng baseline cho lượt chính](../README.vi.md#tái-lập-các-baseline)
 
 | Đầu ra trong `outputs/mmd_no_warmup/` | Nội dung |
 |---|---|
-| `E1/` | Checkpoint, lịch sử huấn luyện, dự đoán và chỉ số từng seed của MELD-CNN |
+| `MELD-CNN/` | Checkpoint, lịch sử huấn luyện, dự đoán và chỉ số từng seed của MELD-CNN |
 | `Hoque/binary_delta/` | Dự đoán và chỉ số của Hoque (Delta) |
 | `Hoque/binary_raw/` | Dự đoán và chỉ số của Hoque (Raw) |
 | `comparison/` | Chỉ số tổng hợp và bảng báo nhầm |
-| `scenarios.csv` | Danh sách 89 đoạn kiểm tra |
+| `scenarios.csv` | Danh sách đoạn kiểm tra |

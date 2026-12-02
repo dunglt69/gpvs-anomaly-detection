@@ -44,9 +44,11 @@ def read_recording(path, cfg):
     return Recording(path.stem, values, times, segments)
 
 
-def crop(rec, start):
-    """Recording from `start` (original time) on, times reset to 0."""
+def crop(rec, start, end=None):
+    """Recording from start to optional exclusive end, with times reset to 0."""
     keep = rec.times >= start
+    if end is not None:
+        keep &= rec.times < end
     times, segments = rec.times[keep], rec.segments[keep]
     return Recording(rec.name, rec.values[keep], times - times[0], segments - segments[0])
 

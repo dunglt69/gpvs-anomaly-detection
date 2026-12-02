@@ -12,7 +12,7 @@ from binary_delta import (
 )
 from repo_cnn import fit, predict_proba
 
-EARLY_SCENARIOS = ('onset_after_0.5', 'onset_after_1', 'onset_after_1.5', 'onset_after_2')
+EARLY_SCENARIOS = ('onset_after_1', 'onset_after_1.5', 'onset_after_2')
 DIRECTIONS = ('L_to_M', 'M_to_L')
 WORKSPACE_RAW = RAW.parents[2] / 'GPVS-Faults' / 'CSV_Files'
 WINDOW_SECONDS = 0.02
