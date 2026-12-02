@@ -6,7 +6,7 @@ Phương pháp tìm hồi cứu một mốc chuyển tiếp cho mỗi bản ghi 
 
 - GPVS-Faults gồm 16 bản ghi thực nghiệm, F0–F7 trong hai chế độ L/M. Lỗi được đưa vào bằng tay. Tên tệp xác định kịch bản, còn bộ CSV cung cấp thời gian đo và 13 tín hiệu điện. Mốc tiêm lỗi chính xác theo mẫu chưa được công bố. [GPVS-Faults v1](https://data.mendeley.com/datasets/n76t439f65/1) · [Bakdi và cộng sự, 2021, mục 2.2 và 4](https://doi.org/10.1016/j.ijepes.2020.106457)
 - Nhiễu cảm biến, thay đổi bức xạ và nhiệt độ, cùng tác động của MPPT/IPPT có thể làm tín hiệu nền biến động. F4 là che bóng cục bộ 10–20%, còn F6/F7 là thay đổi tham số PI. Những chuyển tiếp yếu hoặc chậm có thể khó tách khỏi nền. Khi bằng chứng chưa đủ, quy trình để trống onset. F4L/F4M được giữ cho phân tích chẩn đoán và nằm ngoài tập huấn luyện dựa trên mốc xác nhận. [Bakdi và cộng sự, 2021, Bảng 1 và mục 4.2](https://doi.org/10.1016/j.ijepes.2020.106457)
-- Phân tích bỏ 0,5 s đầu để loại đoạn quá độ khởi động và giữ toàn bộ phần đuôi. Bài gốc mô tả dừng sớm ở các ca nghiêm trọng. Trong CSV, F3L dài khoảng 10,35 s và F3M khoảng 7,00 s. Nhánh ngắn có thể chấm điểm gần cuối với ít dữ liệu hơn nhánh dài. F3 là kịch bản sụt áp gián đoạn, vì vậy mốc dùng để phân đoạn theo kịch bản. [Bakdi và cộng sự, 2021, mục 2.2 và Bảng 1](https://doi.org/10.1016/j.ijepes.2020.106457)
+- Lượt đánh giá dưới đây giữ dữ liệu từ mẫu đầu đến mẫu cuối. Bài gốc mô tả dừng sớm ở các ca nghiêm trọng. Trong CSV, F3L dài khoảng 10,35 s và F3M khoảng 7,00 s. Nhánh ngắn có thể chấm điểm gần cuối với ít dữ liệu hơn nhánh dài. F3 là kịch bản sụt áp gián đoạn, vì vậy mốc dùng để phân đoạn theo kịch bản. [Bakdi và cộng sự, 2021, mục 2.2 và Bảng 1](https://doi.org/10.1016/j.ijepes.2020.106457)
 
 ## Thuật toán
 
@@ -27,7 +27,7 @@ Phương pháp tìm hồi cứu một mốc chuyển tiếp cho mỗi bản ghi 
 
 ## Chạy và đọc đầu ra
 
-Cài thư viện và đặt dữ liệu theo [README chính](../README.md). Các lệnh sau chạy từ thư mục gốc của repo. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
+Cài thư viện và đặt dữ liệu theo [README chính](../README.md). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds` bằng 0 để giữ dữ liệu từ mẫu đầu. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
 
 ```sh
 python -m mmd_onset.run
@@ -35,7 +35,7 @@ python -m mmd_onset.run --recordings F1L F3M --run-name subset
 python -m mmd_onset.plot --recordings F1L F3M --run-name subset
 ```
 
-[config.yaml](config.yaml) mặc định đọc `data/CSV_Files/` và ghi vào `outputs/mmd_onset/gpvs_13ch/`. Có thể dùng `--config` để chọn một YAML khác. Đường dẫn tương đối trong YAML tính từ thư mục gốc của repo. Khi trùng tên, lượt mới nhận hậu tố `_v2`, `_v3`… Dùng tên đã in ở cuối lượt cho lệnh vẽ lại.
+Cấu hình đọc `data/CSV_Files/` và ghi vào `outputs/mmd_onset/gpvs_13ch_no_warmup/`. Có thể dùng `--config` để chọn một YAML khác. Đường dẫn tương đối trong YAML tính từ thư mục gốc của repo. Khi trùng tên, lượt mới nhận hậu tố `_v2`, `_v3`… Dùng tên đã in ở cuối lượt cho lệnh vẽ lại. [Cấu hình mặc định](config.yaml)
 
 Để chạy kiểm thử, cài `python -m pip install pytest` rồi chạy `python -m pytest mmd_onset/tests -q`.
 
@@ -46,7 +46,7 @@ python -m mmd_onset.plot --recordings F1L F3M --run-name subset
 | `refinement/`, `figures/` | Đường giảm SSE khi tinh chỉnh và đồ thị tín hiệu, điểm số hoặc mốc đã chọn. |
 | `reference_models.yaml`, `config_used.yaml`, `source_snapshot/` | Tham số hiệu chỉnh theo F0, cấu hình và mã chạy của lượt xuất. |
 
-`run.py` ước lượng onset. `plot.py` vẽ lại từ đầu ra đã lưu. Cả hai kiểm tra tọa độ mốc theo CSV gốc. Thí nghiệm MELD-CNN nhị phân dùng cột `Time` của lượt MMD với `--warmup-seconds 0`. [Cách chạy cho MELD-CNN](../main-detection/README.md#cài-đặt-và-chạy-lại)
+`run.py` ước lượng onset. `plot.py` vẽ lại từ đầu ra đã lưu. Cả hai kiểm tra tọa độ mốc theo CSV gốc. MELD-CNN, Hoque (Delta) và Hoque (Raw) dùng cột `Time` của lượt MMD này để gán nhãn. [Cách chạy thí nghiệm nhị phân](../main-detection/README.md#cài-đặt-và-chạy-lại)
 
 ## Đối chiếu với công trình trước
 
@@ -61,10 +61,10 @@ Repo `gpvs-fault-detection` ước lượng một điểm cắt hồi cứu cho 
 | F3 | 8.915716 | 8.929115 | 6.736324 | 6.469350 |
 | F4 | — | — | — | — |
 | F5 | 7.146661 | 7.169259 | 7.389519 | 7.409317 |
-| F6 | 11.168975 | 11.208871 | 11.568910 | 11.588808 |
-| F7 | 9.309117 | 9.329015 | 11.158890 | 11.168789 |
+| F6 | 11.168875 | 11.208871 | 11.568810 | 11.588808 |
+| F7 | 9.309017 | 9.329015 | 11.158790 | 11.168789 |
 
-Tất cả các mốc trong bảng tính bằng giây kể từ mẫu đầu tiên của từng CSV. MMD xác nhận 12 onset, để trống hai bản ghi F4 và hai bản ghi khỏe F0. Bảng dùng `elapsed` cho MMD và lấy `onset_t` trừ timestamp mẫu đầu tiên cho Hoque. Cả hai cột là ước lượng. [Bảng onset gốc của Hoque](https://github.com/KhandokerSamiulHoque/gpvs-fault-detection/blob/fefea5a9caee329a17832448c32818b03782b09d/results/onsets.csv)
+Tất cả các mốc trong bảng là ước lượng tính bằng giây kể từ mẫu đầu tiên của từng CSV. Bảng dùng `elapsed` từ lượt MMD giữ dữ liệu từ mẫu đầu và lấy `onset_t` trừ timestamp mẫu đầu tiên cho Hoque. MMD xác nhận 12 onset, để trống hai bản ghi F4 và hai bản ghi khỏe F0. Các mốc theo bản ghi được tạo trong `outputs/mmd_onset/gpvs_13ch_no_warmup/onsets/`. [Bảng onset gốc của Hoque](https://github.com/KhandokerSamiulHoque/gpvs-fault-detection/blob/fefea5a9caee329a17832448c32818b03782b09d/results/onsets.csv)
 
 ### Bài báo trên GPVS-Faults
 

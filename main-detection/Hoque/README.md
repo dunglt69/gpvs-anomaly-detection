@@ -2,9 +2,9 @@
 
 `repo_cnn.py` chuyển thể CNN 1D của Hoque và trả về mô hình cùng tham số chuẩn hóa để xuất xác suất từng lớp. [Mã E3b gốc](https://github.com/KhandokerSamiulHoque/gpvs-fault-detection/blob/fefea5a9caee329a17832448c32818b03782b09d/code/11_cnn.py) · [Giấy phép MIT và thông báo bản quyền](LICENSE)
 
-## Houqe (Delta) và Houqe (Raw) nhị phân
+## Hoque (Delta) và Hoque (Raw) nhị phân
 
-`binary_delta.py` huấn luyện CNN với hai lớp khỏe và lỗi, cùng onset MMD và kịch bản đánh giá như MELD-CNN. Houqe (Raw) dùng trực tiếp dạng sóng 13 tín hiệu. Houqe (Delta) trừ giá trị tham chiếu theo kênh tính từ ba giây đầu của từng đoạn. Cả hai biến thể chuẩn hóa theo thống kê tập nguồn và huấn luyện 15 epoch.
+`binary_delta.py` huấn luyện CNN với hai lớp khỏe và lỗi, cùng onset MMD và kịch bản đánh giá như MELD-CNN. Hoque (Raw) dùng trực tiếp dạng sóng 13 tín hiệu. Hoque (Delta) trừ giá trị tham chiếu theo kênh tính từ ba giây đầu của từng đoạn. Cả hai biến thể chuẩn hóa theo thống kê tập nguồn và huấn luyện 15 epoch.
 
 Hai biến thể cùng dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán. Các bảng chính tính cửa sổ chưa có quyết định là khỏe.
 
@@ -16,7 +16,9 @@ CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input delt
 CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input raw
 ```
 
-Dự đoán và chỉ số được lưu theo hướng và seed. [Houqe (Delta)](../outputs/mmd_no_warmup/Hoque/binary_delta/) · [Houqe (Raw)](../outputs/mmd_no_warmup/Hoque/binary_raw/) · [Báo cáo đối chiếu](../RESULTS_MMD.md)
+Dự đoán và chỉ số được lưu theo hướng và seed trong `main-detection/outputs/mmd_no_warmup/Hoque/`. [Báo cáo đối chiếu](../RESULTS_MMD.md)
+
+Lượt huấn luyện lại dùng `--raw-from-start` cho Hoque (Raw) để đưa cửa sổ hoàn chỉnh đầu tiên vào train và suy luận. Hoque (Delta) dùng mốc 3 giây. [Lệnh chạy cả ba mô hình](../README.md#huấn-luyện-lại-và-so-sánh-theo-thời-điểm-dự-đoán)
 
 ## Tái lập E3b
 

@@ -1,6 +1,6 @@
 """Train MELD-CNN (binary normal/fault) cross-mode: fit on one mode, test on the original recordings of the other.
 
-Run: python train.py [--directions L M] [--seeds 0 1 2 3 4]
+Run: python train.py [--directions L M] [--seeds 0 1 2 3 4] [--output-dir DIR]
 Writes <output_dir>/<L_to_M|M_to_L>/seed_<k>/{checkpoint.pt, history.csv, predictions.csv, metrics.json}
 and <output_dir>/summary.csv. Target data never touch fitting, scaling or checkpoint choice (fixed last epoch).
 """
@@ -141,8 +141,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--directions', nargs='+', default=['L', 'M'], choices=['L', 'M'], help='source modes')
     ap.add_argument('--seeds', nargs='+', type=int)
+    ap.add_argument('--output-dir', type=Path)
     args = ap.parse_args()
     cfg = load_config()
+    if args.output_dir is not None:
+        cfg['output_dir'] = str(args.output_dir.resolve())
     device = torch.device(cfg['train']['device'] if torch.cuda.is_available() else 'cpu')
     for source in args.directions:
         direction = f'{source}_to_{other(source)}'

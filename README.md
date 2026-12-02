@@ -16,7 +16,7 @@ Tải `CSV_Files.zip` từ [GPVS-Faults v1](https://doi.org/10.17632/n76t439f65.
 
 ## Chạy thí nghiệm
 
-- [Định vị onset bằng MMD](mmd_onset/README.md) · chạy `python -m mmd_onset.run` từ thư mục gốc.
-- [Huấn luyện và đánh giá MELD-CNN](main-detection/README.md) · cấu hình 13 tín hiệu từ mẫu đầu và kết quả so với Houqe (Delta) và Houqe (Raw).
+- [Định vị onset bằng MMD](mmd_onset/README.md) · chạy `python -m mmd_onset.run` để dùng dữ liệu từ mẫu đầu.
+- [Huấn luyện và đánh giá MELD-CNN](main-detection/README.md) · cấu hình 13 tín hiệu từ mẫu đầu và kết quả so với Hoque (Delta) và Hoque (Raw).
 
 Mã nguồn dùng [MIT License](LICENSE). Mã CNN chuyển thể từ Hoque đi kèm [thông báo bản quyền gốc](main-detection/Hoque/LICENSE).

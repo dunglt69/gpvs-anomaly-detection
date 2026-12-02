@@ -49,4 +49,4 @@ Mỗi hướng chạy trên CPU với seed 0–4, 60 epoch và batch size 128. M
 
 Tham số hiệu chỉnh và scaler được cố định sau khi fit trên chế độ nguồn. Mỗi seed lưu checkpoint ở epoch 60. Các bảng đối chiếu trên kịch bản tính cửa sổ chưa đủ lịch sử để dự đoán là khỏe. [Mã mô hình](E1/model.py) · [Hướng dẫn chạy](README.md#cài-đặt-và-chạy-lại)
 
-Mỗi loại lỗi có một bản ghi trong mỗi chế độ. Các kịch bản lỗi xuất hiện sớm lấy từ bản ghi cắt, nên phản ánh lịch sử quan sát ngắn tại điểm bắt đầu đoạn. [Danh sách kịch bản](outputs/mmd_no_warmup/scenarios.csv)
+Mỗi loại lỗi có một bản ghi trong mỗi chế độ. Các kịch bản lỗi xuất hiện sớm lấy từ bản ghi cắt, nên phản ánh lịch sử quan sát ngắn tại điểm bắt đầu đoạn. Lệnh chạy lưu danh sách kịch bản trong `scenarios.csv` của từng lượt.

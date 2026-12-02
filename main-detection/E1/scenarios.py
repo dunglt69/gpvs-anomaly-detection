@@ -2,8 +2,9 @@
 
 The cohort contains every complete 200-sample window from the crop start.
 Windows with fewer than 32 descriptors are written with decided = False and p_fault = NaN.
-Run: python scenarios.py   ->  <output_dir>/scenarios/<direction>/seed_<k>.csv.gz
+Run: python scenarios.py [--output-dir DIR] [--scenario-file CSV]
 """
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -16,13 +17,18 @@ from train import load_config, other
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--scenario-file', type=Path)
+    args = parser.parse_args()
     cfg = load_config()
     device = torch.device(cfg['train']['device'] if torch.cuda.is_available() else 'cpu')
-    pieces = pd.read_csv(cfg['scenario_file'])
+    output = args.output_dir or Path(cfg['output_dir'])
+    pieces = pd.read_csv(args.scenario_file or cfg['scenario_file'])
     cohort_cfg = dict(cfg, start_seconds=0.0)
     for source in ('L', 'M'):
         direction = f'{source}_to_{other(source)}'
-        paths = sorted((Path(cfg['output_dir']) / direction).glob('seed_*/checkpoint.pt'))
+        paths = sorted((output / direction).glob('seed_*/checkpoint.pt'))
         if not paths:
             continue
         bundles = [torch.load(p, map_location='cpu', weights_only=True) for p in paths]
@@ -50,7 +56,7 @@ def main():
                 frames[seed].append(f.assign(piece=row.piece, scenario=row.scenario, decided=f.p_fault.notna(),
                                              time_since_start=f.center_time - cfg['warmup_seconds'],
                                              onset_since_start=np.nan if onset is None else onset - cfg['warmup_seconds']))
-        out = Path(cfg['output_dir']) / 'scenarios' / direction
+        out = output / 'scenarios' / direction
         out.mkdir(parents=True, exist_ok=True)
         for seed, parts in frames.items():
             pd.concat(parts, ignore_index=True).to_csv(out / f'seed_{seed}.csv.gz', index=False)

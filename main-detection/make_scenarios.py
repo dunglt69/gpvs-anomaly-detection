@@ -1,7 +1,7 @@
 """Generate the shared target-side test pieces for the no-warm-up run.
 
 crop_start is the start of the piece in original file time.
-onset_in_crop is the fault onset relative to crop_start (NaN for F0).
+onset_in_crop is the fault onset relative to the first retained sample (NaN for F0).
 A piece needs at least one second of data after crop_start.
 Run: python make_scenarios.py
 """
@@ -13,7 +13,7 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / 'data' / 'CSV_Files'
 RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
-ONSETS = RUN_DIR / 'mmd_onset/gpvs_13ch/onsets'
+ONSETS = HERE.parent / 'outputs/mmd_onset/gpvs_13ch_no_warmup/onsets'
 OUTPUT = RUN_DIR / 'scenarios.csv'
 RECORDINGS = [f'F{f}{m}' for m in 'LM' for f in (0, 1, 2, 3, 5, 6, 7)]  # F4 has no onset
 
@@ -28,11 +28,13 @@ def read_onsets(folder):
     return out
 
 
-def main():
+def main(output=None):
+    output = OUTPUT if output is None else output
     onset = read_onsets(ONSETS)
     rows = []
     for name in RECORDINGS:
-        end = pd.read_csv(DATA / f'{name}.csv', usecols=['Time']).Time.iloc[-1]
+        times = pd.read_csv(DATA / f'{name}.csv', usecols=['Time']).Time.to_numpy()
+        end = times[-1]
         healthy = name.startswith('F0')
         if healthy:
             pieces = [('original', 0.0), *[('healthy_start', s) for s in (2.0, 5.0, 8.0)]]
@@ -43,12 +45,14 @@ def main():
         for scenario, start in pieces:
             if end - start < 1.0:
                 continue
-            rows.append(dict(scenario=scenario, recording=name, mode=name[2], crop_start=round(start, 6),
-                             onset_in_crop=np.nan if healthy else round(float(onset[name]) - start, 6)))
+            crop_start = round(start, 6)
+            first_time = times[np.searchsorted(times, crop_start)]
+            rows.append(dict(scenario=scenario, recording=name, mode=name[2], crop_start=crop_start,
+                             onset_in_crop=np.nan if healthy else float(onset[name]) - first_time))
     table = pd.DataFrame(rows)
     table.insert(0, 'piece', range(len(table)))
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    table.to_csv(OUTPUT, index=False)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(output, index=False)
     print(table.groupby(['mode', 'scenario']).size().unstack(0).to_string())
 
 

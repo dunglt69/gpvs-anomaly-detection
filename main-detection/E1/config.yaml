@@ -1,6 +1,6 @@
 # MELD-CNN uses causal MMD/Energy and lag channels. First decision at about 0.34 s.
 data_dir: ../../data/CSV_Files                          # relative to this file
-onset_dir: ../outputs/mmd_no_warmup/mmd_onset/gpvs_13ch/onsets
+onset_dir: ../../outputs/mmd_onset/gpvs_13ch_no_warmup/onsets
 scenario_file: ../outputs/mmd_no_warmup/scenarios.csv
 output_dir: ../outputs/mmd_no_warmup/E1
 seeds: [0, 1, 2, 3, 4]

@@ -1,4 +1,4 @@
-"""Compare MELD-CNN, Houqe (Delta), and Houqe (Raw) on the shared scenarios.
+"""Compare MELD-CNN, Hoque (Delta), and Hoque (Raw) on the shared scenarios.
 
 Window metrics exclude windows whose centres are within 0.5 s of the onset.
 Windows without a decision count as normal. Event metrics use runs of three
@@ -14,17 +14,18 @@ HERE = Path(__file__).resolve().parent
 RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
 MODELS = {
     'MELD-CNN': RUN_DIR / 'E1/scenarios',
-    'Houqe (Delta)': RUN_DIR / 'Hoque/binary_delta/scenarios',
-    'Houqe (Raw)': RUN_DIR / 'Hoque/binary_raw/scenarios',
+    'Hoque (Delta)': RUN_DIR / 'Hoque/binary_delta/scenarios',
+    'Hoque (Raw)': RUN_DIR / 'Hoque/binary_raw/scenarios',
 }
 OUTPUT = RUN_DIR / 'comparison'
 K = 3
 EARLY = ['onset_after_0.5', 'onset_after_1', 'onset_after_1.5', 'onset_after_2']
 
 
-def load():
+def load(models=None):
+    models = MODELS if models is None else models
     frames = []
-    for model, root in MODELS.items():
+    for model, root in models.items():
         paths = sorted(root.glob('*/seed_*.csv.gz'))
         if not paths:
             raise FileNotFoundError(f'{model}: no scenario predictions in {root}. See main-detection/README.md.')
@@ -36,7 +37,7 @@ def load():
     w['pred'] = (w.decided & (w.p_fault >= .5)).astype(int)
     runs = w[['model', 'direction', 'seed']].drop_duplicates()
     coverage = runs.groupby(['direction', 'seed']).model.nunique()
-    if not coverage.eq(len(MODELS)).all():
+    if not coverage.eq(len(models)).all():
         raise ValueError('Scenario predictions must cover the same directions and seeds for all models.')
     # Compare the same windows, labels, and onset exclusions for every model.
     keys = ['direction', 'piece', 'right_sample_index']

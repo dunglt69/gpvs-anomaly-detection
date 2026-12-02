@@ -85,7 +85,7 @@ def main():
             continue
         x_train, train = source_training_data(source, onset, args.raw_dir)
         for seed in args.seeds:
-            print(f'{direction} seed={seed}: fitting Houqe (Delta) on mode {source}', flush=True)
+            print(f'{direction} seed={seed}: fitting Hoque (Delta) on mode {source}', flush=True)
             model, mu, sd, classes = fit(x_train, train.label.to_numpy(), seed, DEVICE)
             if list(classes) != [0, 1]:
                 raise ValueError(f'Expected healthy and fault classes in source mode {source}')

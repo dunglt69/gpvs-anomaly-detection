@@ -5,12 +5,12 @@
 method: mmd_onset
 data_dir: data/CSV_Files
 output_dir: outputs  # kết quả ghi vào outputs/mmd_onset/<run_name>/
-run_name: gpvs_13ch                       # trùng tên thì tự thêm _v2, _v3
+run_name: gpvs_13ch_no_warmup             # trùng tên thì tự thêm _v2, _v3
 recordings: [F0L, F1L, F2L, F3L, F4L, F5L, F6L, F7L,
              F0M, F1M, F2M, F3M, F4M, F5M, F6M, F7M]
 
 # --- Dữ liệu thô --------------------------------------------------------------
-warmup_seconds: 0.5                 # bỏ 0,5 s đầu (quá độ khởi động)
+warmup_seconds: 0.0                 # giữ dữ liệu từ mẫu đầu tiên
 gap_factor: 5.0                     # khe thời gian > 5 × dt trung vị thì tách phân đoạn mới
 channels: [Ipv, Vpv, Vdc, ia, ib, ic, va, vb, vc, Iabc, If, Vabc, Vf]
 

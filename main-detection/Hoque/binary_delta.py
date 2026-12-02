@@ -1,11 +1,11 @@
 """Binary CNN adapted from Hoque's E3b, with raw or delta input.
 
 Delta subtracts the per-channel reference from the first 3 s of each piece.
-Both variants use the same windows from 3 s onward. Training uses source recordings
-and excludes F4 and windows whose centres are within 0.5 s of the onset.
+With --raw-from-start, Raw uses every complete window. The original Raw
+comparison uses the same start time as Delta. Training excludes F4 and
+windows whose centres are within 0.5 s of the onset.
 
-Run: python binary_delta.py [--input {delta,raw}]
-Outputs are stored under outputs/mmd_no_warmup/Hoque/binary_<input>.
+Run: python binary_delta.py [--input {delta,raw}] [--raw-from-start]
 """
 import argparse
 import json
@@ -20,7 +20,7 @@ from repo_cnn import SIGNALS, WIN, fit, predict_proba
 HERE = Path(__file__).resolve().parent
 RAW = HERE.parents[1] / 'data' / 'CSV_Files'
 RUN_DIR = HERE.parent / 'outputs' / 'mmd_no_warmup'
-ONSETS = RUN_DIR / 'mmd_onset/gpvs_13ch/onsets'
+ONSETS = HERE.parents[1] / 'outputs/mmd_onset/gpvs_13ch_no_warmup/onsets'
 SCENARIOS = RUN_DIR / 'scenarios.csv'
 OUT = RUN_DIR / 'Hoque/binary_delta'
 WARMUP, BASE_LEN, GUARD, COHORT_START = 0.0, 3.0, 0.5, 0.0
@@ -59,7 +59,7 @@ def reference_rows(center):
     return (center >= WARMUP) & (center < WARMUP + BASE_LEN)
 
 
-def windows(times, values, crop_start=0.0, onset=None, *, input_kind='delta'):
+def windows(times, values, crop_start=0.0, onset=None, *, input_kind='delta', raw_from_start=False):
     """Return waveform inputs and shared window labels."""
     x, starts, center = waveform_windows(times, values, crop_start)
     if input_kind == 'delta':
@@ -67,8 +67,9 @@ def windows(times, values, crop_start=0.0, onset=None, *, input_kind='delta'):
         x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
     label = np.zeros(len(center), dtype=int) if onset is None else (center >= onset).astype(int)
     near = np.zeros(len(center), dtype=bool) if onset is None else np.abs(center - onset) < GUARD
+    start = COHORT_START if input_kind == 'raw' and raw_from_start else WARMUP + BASE_LEN
     meta = pd.DataFrame(dict(right_sample_index=starts + WIN - 1, center_time=center, label=label, near_onset=near,
-                             decided=center >= WARMUP + BASE_LEN))
+                             decided=center >= start))
     return x.astype(np.float32), meta
 
 
@@ -81,12 +82,14 @@ def metrics(y, p, prob):
                 auroc=float(roc_auc_score(y, prob)), tp=tp, fp=fp, fn=fn, tn=tn)
 
 
-def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta'):
+def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta', raw_from_start=False):
     xs, metadata = [], []
     for fault in RECORDINGS:
         name = f'F{fault}{mode}'
-        fault_onset = None if fault == 0 else float(onset[name])
-        x, meta = windows(*read(name, raw_dir), onset=fault_onset, input_kind=input_kind)
+        times, values = read(name, raw_dir)
+        fault_onset = None if fault == 0 else float(onset[name]) - times[0]
+        x, meta = windows(times, values, onset=fault_onset,
+                          input_kind=input_kind, raw_from_start=raw_from_start)
         keep = meta.decided.to_numpy() & ~meta.near_onset.to_numpy()
         xs.append(x[keep])
         metadata.append(meta.loc[keep].assign(recording=name))
@@ -96,12 +99,20 @@ def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta'):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', choices=('delta', 'raw'), default='delta')
-    input_kind = parser.parse_args().input
-    output = OUT if input_kind == 'delta' else OUT.with_name('binary_raw')
-    print(f'Houqe ({input_kind.title()}), {DEVICE}, {torch.get_num_threads()} PyTorch threads', flush=True)
+    parser.add_argument('--raw-from-start', action='store_true', help='train and score Raw from the first complete window')
+    parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--scenario-file', type=Path, default=SCENARIOS)
+    args = parser.parse_args()
+    input_kind = args.input
+    if args.raw_from_start and input_kind != 'raw':
+        parser.error('--raw-from-start requires --input raw')
+    default_output = OUT.with_name(f'binary_{input_kind}' + ('_from_start' if args.raw_from_start else ''))
+    output = args.output_dir or default_output
+    options = dict(input_kind=input_kind, raw_from_start=args.raw_from_start)
+    print(f'Hoque ({input_kind.title()}), {DEVICE}, {torch.get_num_threads()} PyTorch threads', flush=True)
     onset = read_onsets(ONSETS)
-    pieces = pd.read_csv(SCENARIOS)
-    data = {mode: source_training_data(mode, onset, input_kind=input_kind) for mode in 'LM'}
+    pieces = pd.read_csv(args.scenario_file)
+    data = {mode: source_training_data(mode, onset, **options) for mode in 'LM'}
     rows = []
     for source, target in (('L', 'M'), ('M', 'L')):
         direction = f'{source}_to_{target}'
@@ -114,6 +125,9 @@ def main():
             prob = predict_proba(model, mu, sd, xt, DEVICE)[:, 1]
             out = output / direction / f'seed_{seed}'
             out.mkdir(parents=True, exist_ok=True)
+            torch.save(dict(model_state={k: v.cpu() for k, v in model.state_dict().items()},
+                            mean=torch.from_numpy(mu), std=torch.from_numpy(sd), classes=classes.tolist(),
+                            direction=direction, seed=seed, **options), out / 'checkpoint.pt')
             mt.assign(p_fault=prob, predicted=(prob >= .5).astype(int)).to_csv(out / 'predictions.csv', index=False)
             r = dict(direction=direction, seed=seed, n_train=len(xs), n_test=len(xt),
                      **metrics(mt.label.to_numpy(), (prob >= .5).astype(int), prob))
@@ -128,7 +142,7 @@ def main():
             if row.recording not in cache:
                 cache[row.recording] = read(row.recording)
             o = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
-            x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=o, input_kind=input_kind)
+            x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=o, **options)
             for seed, model, mu, sd in models:
                 prob = predict_proba(model, mu, sd, x, DEVICE)[:, 1]
                 frames[seed].append(meta.assign(
