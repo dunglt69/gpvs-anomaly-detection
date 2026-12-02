@@ -3,6 +3,26 @@ import torch
 from torch import nn
 
 
+def resolve_device(requested='auto'):
+    """Select CUDA GPU 0 automatically, falling back to CPU when CUDA is unavailable."""
+    if requested == 'auto':
+        requested_device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
+    else:
+        requested_device = requested
+    device = torch.device(requested_device)
+    if device.type == 'cuda' and not torch.cuda.is_available():
+        print(f'CUDA unavailable; requested {device}, falling back to CPU.', flush=True)
+        device = torch.device('cpu')
+    if device.type == 'cuda':
+        if device.index is None:
+            device = torch.device('cuda:0')
+        torch.cuda.set_device(device)
+        print(f'Device: {device} ({torch.cuda.get_device_name(device)})', flush=True)
+    else:
+        print(f'Device: {device}' + (' (CUDA unavailable)' if requested == 'auto' else ''), flush=True)
+    return device
+
+
 class ResidualBlock(nn.Module):
     def __init__(self, incoming, outgoing, stride):
         super().__init__()

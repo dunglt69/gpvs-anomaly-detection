@@ -1,7 +1,7 @@
 """Score saved predictions on windows all three detectors can decide after 3 s.
 
 Run python compare_common.py from main-detection. Outputs are written alongside
-the monitoring-from-start results in outputs/mmd_no_warmup/comparison/, with a common_ prefix.
+the monitoring-from-start results in <repo>/outputs/comparison/, with a common_ prefix.
 Event delay is measured to the centre of the third confirming window from the
 later of the estimated onset and the common comparison start. The onset guard
 band applies only to window metrics. Scenario early_le_2s pools the three early cuts.

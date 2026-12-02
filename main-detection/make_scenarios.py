@@ -1,10 +1,10 @@
-"""Generate the shared target-side test pieces for the no-warm-up run.
+"""Generate evaluation pieces independently of model training.
 
 crop_start and the optional exclusive crop_end use the original file time.
 onset_in_crop is the fault onset relative to the first retained sample.
 Healthy pieces have no onset label. A piece needs at least one second of data.
 Fault crops place onset 1, 1.5, or 2 seconds after the start.
-Run: python make_scenarios.py [--output CSV]
+Run: python make_scenarios.py [--output-dir DIR] [--onset-dir DIR] [--data-dir DIR]
 """
 import argparse
 from pathlib import Path
@@ -14,7 +14,7 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE.parent / 'data' / 'CSV_Files'
-RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
+RUN_DIR = HERE.parent / 'outputs' / 'scenarios'
 ONSETS = HERE.parent / 'outputs/mmd_onset/gpvs_13ch_no_warmup/onsets'
 OUTPUT = RUN_DIR / 'scenarios.csv'
 RECORDINGS = [f'F{f}{m}' for m in 'LM' for f in (0, 1, 2, 3, 5, 6, 7)]  # F4 has no onset
@@ -32,12 +32,20 @@ def read_onsets(folder):
     return out
 
 
-def main(output=None):
-    output = OUTPUT if output is None else output
-    onset = read_onsets(ONSETS)
+def main(output=None, *, data_dir=DATA, onset_dir=ONSETS):
+    output = OUTPUT if output is None else Path(output)
+    data_dir, onset_dir = Path(data_dir), Path(onset_dir)
+    onset = read_onsets(onset_dir)
+    missing_onsets = [n for n in RECORDINGS if not n.startswith('F0') and n not in onset]
+    if missing_onsets:
+        raise ValueError(f'Missing confirmed onsets for {", ".join(missing_onsets)} in {onset_dir}. '
+                         'Run python -m mmd_onset.run first, or select its onsets/ folder with --onset-dir.')
+    missing_data = [str(data_dir / f'{n}.csv') for n in RECORDINGS if not (data_dir / f'{n}.csv').is_file()]
+    if missing_data:
+        raise FileNotFoundError(f'Missing source CSVs: {", ".join(missing_data)}')
     rows = []
     for name in RECORDINGS:
-        times = pd.read_csv(DATA / f'{name}.csv', usecols=['Time']).Time.to_numpy()
+        times = pd.read_csv(data_dir / f'{name}.csv', usecols=['Time']).Time.to_numpy()
         healthy = name.startswith('F0')
         pieces = [('original', 0.0, None)]
         if healthy:
@@ -61,9 +69,20 @@ def main(output=None):
     output.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(output, index=False)
     print(table.groupby(['mode', 'scenario']).size().unstack(0).to_string())
+    print(f'Scenarios: {output.resolve()}', flush=True)
+    return output
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=OUTPUT)
-    main(parser.parse_args().output)
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument('--output', type=Path, help='write to an exact CSV path')
+    destination.add_argument('--output-dir', type=Path, help='write scenarios.csv in this folder')
+    parser.add_argument('--data-dir', type=Path, default=DATA)
+    parser.add_argument('--onset-dir', type=Path, default=ONSETS)
+    args = parser.parse_args()
+    output = args.output_dir / 'scenarios.csv' if args.output_dir is not None else args.output
+    try:
+        main(output, data_dir=args.data_dir, onset_dir=args.onset_dir)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))

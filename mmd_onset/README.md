@@ -37,6 +37,8 @@ python -m mmd_onset.plot --recordings F1L F3M --run-name subset
 
 Cấu hình đọc `data/CSV_Files/` và ghi vào `outputs/mmd_onset/gpvs_13ch_no_warmup/`. Có thể dùng `--config` để chọn một YAML khác. Đường dẫn tương đối trong YAML tính từ thư mục gốc của repo. Khi trùng tên, lượt mới nhận hậu tố `_v2`, `_v3`… Dùng tên đã in ở cuối lượt cho lệnh vẽ lại. [Cấu hình mặc định](config.yaml)
 
+MMD onset chạy độc lập, không chạy model hoặc tạo scenarios. `--data-dir` chọn CSV gốc khác. `--output-dir outputs/experiment_2 --run-name onset_2` ghi vào `outputs/experiment_2/mmd_onset/onset_2/`. Sau đó chọn thư mục `onsets/` tương ứng bằng `--onset-dir` khi training hoặc tạo scenarios; các bước sau không tự đổi sang lượt MMD mới nhất.
+
 Để chạy kiểm thử, cài `python -m pip install pytest` rồi chạy `python -m pytest mmd_onset/tests -q`.
 
 | Đầu ra | Nội dung |

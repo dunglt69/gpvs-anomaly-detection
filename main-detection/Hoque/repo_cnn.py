@@ -1,10 +1,13 @@
 """The repo's raw-waveform CNN and training routine, copied from gpvs-fault-detection/code/11_cnn.py (MIT, K. S. Hoque).
 
-Only change: `fit` returns the trained model and the standardization, so it can also produce probabilities.
+`fit` returns the trained model and standardization and reports training progress.
 """
+import sys
+
 import numpy as np
 import torch
 from torch import nn
+from tqdm import tqdm
 
 SIGNALS = ["Ipv", "Vpv", "Vdc", "ia", "ib", "ic", "va", "vb", "vc", "Iabc", "If", "Vabc", "Vf"]
 WIN = 200
@@ -39,14 +42,20 @@ def fit(Xtr, ytr, seed, device='cpu'):
     opt = torch.optim.Adam(model.parameters(), lr=LR)
     loss_fn = nn.CrossEntropyLoss(weight=w.to(device))
     g = torch.Generator().manual_seed(seed)
-    for _ in range(EPOCHS):
+    for epoch in range(1, EPOCHS + 1):
         model.train()
         perm = torch.randperm(len(Xtr_t), generator=g)
-        for i in range(0, len(perm), BATCH):
-            b = perm[i:i + BATCH]
-            opt.zero_grad()
-            loss_fn(model(Xtr_t[b].to(device)), ytr_i[b].to(device)).backward()
-            opt.step()
+        total = 0.
+        with tqdm(range(0, len(perm), BATCH), desc=f'Hoque seed={seed} epoch {epoch}/{EPOCHS}',
+                  unit='batch', file=sys.stdout, dynamic_ncols=True, mininterval=1.) as progress:
+            for i in progress:
+                b = perm[i:i + BATCH]
+                opt.zero_grad()
+                loss = loss_fn(model(Xtr_t[b].to(device)), ytr_i[b].to(device))
+                loss.backward()
+                opt.step()
+                total += float(loss.detach()) * len(b)
+                progress.set_postfix(loss=f'{total / (i + len(b)):.5f}', lr=f'{LR:.2e}', refresh=False)
     model.eval()
     return model, mu, sd, classes
 

@@ -50,20 +50,23 @@ All three models train on one operating mode and test on the other, in both dire
 
 ### Training and evaluation
 
-After running `mmd_onset`, generate the 68 shared test pieces and run both baselines. The test set includes 14 original recordings, 36 crops with onset 1, 1.5, or 2 seconds into the crop, and 18 healthy pieces. Each baseline command trains and scores both directions.
+After running `mmd_onset`, train either baseline independently. Training uses source/target recordings and saved onsets; it does not require or create scenarios. Results go to separate folders at the repository root: `outputs/Hoque-Raw/` and `outputs/Hoque-Delta/`.
 
 ```bash
-gpvs_run="main-detection/outputs/reproduction_$(date -u +%Y%m%d_%H%M%S)"
-export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+export CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
 
-python main-detection/make_scenarios.py --output "$gpvs_run/scenarios.csv"
+python main-detection/Hoque/binary_delta.py --input raw --raw-from-start
+python main-detection/Hoque/binary_delta.py --input delta
 
-python main-detection/Hoque/binary_delta.py --input raw --raw-from-start \
-  --output-dir "$gpvs_run/Hoque/binary_raw" --scenario-file "$gpvs_run/scenarios.csv"
+# Create the scenario list independently in outputs/scenarios/:
+python main-detection/make_scenarios.py
 
-python main-detection/Hoque/binary_delta.py --input delta \
-  --output-dir "$gpvs_run/Hoque/binary_delta" --scenario-file "$gpvs_run/scenarios.csv"
+# Evaluate saved checkpoints without training:
+python main-detection/Hoque/binary_delta.py --input raw --raw-from-start --evaluate-only
+python main-detection/Hoque/binary_delta.py --input delta --evaluate-only
 ```
+
+Scenario predictions stay under each model's `scenarios/` folder. The scenario list contains 14 original recordings, 36 crops with onset 1, 1.5, or 2 seconds into the crop, and 18 healthy pieces. Use `--output-dir` for a separate model run; training and scenario generation accept `--data-dir` and `--onset-dir`. For another MMD run, select its `onsets/` folder explicitly. [Independent commands and directory layout](main-detection/README.md#cài-đặt-và-chạy-lại)
 
 ### Scenario results
 
@@ -82,13 +85,12 @@ MELD-CNN uses a residual 1D CNN with 140 features over 32 time steps. The causal
 
 ### Training and evaluation
 
-Use the same `gpvs_run` and test pieces created above. The training script saves a checkpoint after 60 epochs for each seed. The scenario script scores the target pieces with those checkpoints.
+MELD-CNN trains independently and writes to `outputs/MELD-CNN/`. The training script saves a checkpoint after 60 epochs for each seed and needs no scenario file. The separate scenario script reads `outputs/scenarios/scenarios.csv` and scores the target pieces with saved checkpoints.
 
 ```bash
-python main-detection/MELD-CNN/train.py --output-dir "$gpvs_run/MELD-CNN"
+python main-detection/MELD-CNN/train.py
 
-python main-detection/MELD-CNN/scenarios.py \
-  --output-dir "$gpvs_run/MELD-CNN" --scenario-file "$gpvs_run/scenarios.csv"
+python main-detection/MELD-CNN/scenarios.py
 ```
 
 ### Scenario results
@@ -102,11 +104,11 @@ python main-detection/MELD-CNN/scenarios.py \
 
 ## Comparison and conclusion
 
-After all three models finish, generate the report and per-seed and per-scenario CSVs. After onset estimation, `python main-detection/retrain.py` also runs the full training and evaluation workflow in one command.
+After all three models have scenario predictions, generate the report and per-seed and per-scenario CSVs in `outputs/comparison/`. With onsets and scenarios already prepared, `python main-detection/retrain.py` optionally runs all three independent models and evaluation commands, keeping each model's outputs and logs in its own folder.
 
 ```bash
-python main-detection/compare_starts.py "$gpvs_run"
-cat "$gpvs_run/RESULTS.md"
+python main-detection/compare_starts.py
+cat outputs/RESULTS.md
 ```
 
 The table reports mean fault-class F1 on the original target recordings. The first-prediction column scores the windows available to each model. The shared column scores the same windows for all three models, with centers at or after 3 seconds and a prediction from every model. [Full results with precision, recall, and FPR](main-detection/RESULTS_MMD.md)

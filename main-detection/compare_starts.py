@@ -73,7 +73,8 @@ def write_comparison(run_dir):
     predictions = compare.load(compare.model_paths(run_dir))
     raw = predictions.loc[predictions.model.eq('Hoque (Raw)')]
     if not raw.decided.all() or raw.p_fault.isna().any():
-        raise ValueError('Hoque (Raw) must have a prediction from the first complete window. Run retrain.py.')
+        raise ValueError('Hoque (Raw) must have a prediction from the first complete window. '
+                         'Train and evaluate Raw with --raw-from-start, or run retrain.py.')
     available = predictions.loc[predictions.decided & predictions.p_fault.notna()]
     shared = common_windows(predictions)
     output = run_dir / 'comparison'
@@ -117,5 +118,5 @@ def write_comparison(run_dir):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('run_dir', type=Path)
+    parser.add_argument('run_dir', type=Path, nargs='?', default=compare.RUN_DIR)
     write_comparison(parser.parse_args().run_dir)

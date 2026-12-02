@@ -12,7 +12,7 @@ import pandas as pd
 import torch
 
 import features as F
-from model import BinaryCNN1D, predict_proba
+from model import BinaryCNN1D, predict_proba, resolve_device
 from train import load_config, other
 
 
@@ -20,11 +20,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scenario-file', type=Path)
+    parser.add_argument('--data-dir', type=Path)
     args = parser.parse_args()
     cfg = load_config()
-    device = torch.device(cfg['train']['device'] if torch.cuda.is_available() else 'cpu')
-    output = args.output_dir or Path(cfg['output_dir'])
-    pieces = pd.read_csv(args.scenario_file or cfg['scenario_file'])
+    if args.data_dir is not None:
+        cfg['data_dir'] = str(args.data_dir.expanduser().resolve())
+    device = resolve_device(cfg['train'].get('device', 'auto'))
+    output = (args.output_dir or Path(cfg['output_dir'])).expanduser().resolve()
+    scenario_file = args.scenario_file or Path(cfg['scenario_file'])
+    if not scenario_file.is_file():
+        parser.error(f'Scenario file not found: {scenario_file}. '
+                     'Run python main-detection/make_scenarios.py first, or select --scenario-file.')
+    if not any(output.glob('*_to_*/seed_*/checkpoint.pt')):
+        parser.error(f'No checkpoints found in {output}. Train MELD-CNN first or select --output-dir.')
+    print(f'Scenario predictions: {output / "scenarios"}', flush=True)
+    pieces = pd.read_csv(scenario_file)
     cohort_cfg = dict(cfg, start_seconds=0.0)
     for source in ('L', 'M'):
         direction = f'{source}_to_{other(source)}'

@@ -3,7 +3,7 @@
 Window metrics exclude windows whose centres are within 0.5 s of the onset.
 Windows without a decision count as normal. Event metrics use runs of three
 consecutive fault predictions and measure delay from the later of onset and crop start.
-Run: python compare.py  ->  outputs/mmd_no_warmup/comparison/
+Run: python compare.py  ->  <repo>/outputs/comparison/
 """
 from pathlib import Path
 
@@ -13,11 +13,11 @@ import pandas as pd
 from make_scenarios import FAULT_CROPS
 
 HERE = Path(__file__).resolve().parent
-RUN_DIR = HERE / 'outputs' / 'mmd_no_warmup'
+RUN_DIR = HERE.parent / 'outputs'
 MODELS = {
     'MELD-CNN': RUN_DIR / 'MELD-CNN/scenarios',
-    'Hoque (Delta)': RUN_DIR / 'Hoque/binary_delta/scenarios',
-    'Hoque (Raw)': RUN_DIR / 'Hoque/binary_raw/scenarios',
+    'Hoque (Delta)': RUN_DIR / 'Hoque-Delta/scenarios',
+    'Hoque (Raw)': RUN_DIR / 'Hoque-Raw/scenarios',
 }
 OUTPUT = RUN_DIR / 'comparison'
 K = 3
@@ -25,10 +25,18 @@ EARLY = tuple(FAULT_CROPS)
 
 
 def model_paths(run_dir):
+    run_dir = Path(run_dir)
     paths = {name: run_dir / path.relative_to(RUN_DIR) for name, path in MODELS.items()}
-    legacy = run_dir / 'E1/scenarios'
-    if not paths['MELD-CNN'].is_dir() and legacy.is_dir():
-        paths['MELD-CNN'] = legacy
+    # Keep explicit comparisons of previously saved experiment folders working.
+    legacy = {'MELD-CNN': ['MELD-CNN/scenarios', 'E1/scenarios'],
+              'Hoque (Delta)': ['Hoque/binary_delta/scenarios'],
+              'Hoque (Raw)': ['Hoque/binary_raw/scenarios']}
+    for model, candidates in legacy.items():
+        if not paths[model].is_dir():
+            for candidate in candidates:
+                if (run_dir / candidate).is_dir():
+                    paths[model] = run_dir / candidate
+                    break
     return paths
 
 

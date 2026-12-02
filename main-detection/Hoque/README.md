@@ -8,19 +8,31 @@
 
 Các lệnh dưới đây dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán cả hai biến thể. Bảng điểm của lượt này tính cửa sổ chưa có quyết định là khỏe.
 
-Chuẩn bị onset và kịch bản theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Để huấn luyện và kiểm tra trên CPU như lượt đã báo cáo, chạy từ thư mục gốc của repo.
+Chuẩn bị dữ liệu và onset theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Training chỉ cần CSV gốc và onset, không đọc hoặc tạo scenarios. Delta và Raw chạy độc lập, lần lượt ghi vào `outputs/Hoque-Delta/` và `outputs/Hoque-Raw/` ở gốc repo.
+
+Để huấn luyện và kiểm tra trên CUDA GPU 0, chạy từ thư mục gốc của repo.
 
 ```sh
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
-CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input delta
-CUDA_VISIBLE_DEVICES="" python main-detection/Hoque/binary_delta.py --input raw
+CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input delta
+CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input raw
 ```
 
-Dự đoán và chỉ số được lưu theo hướng và seed trong `main-detection/outputs/mmd_no_warmup/Hoque/`. [Báo cáo đối chiếu](../RESULTS_MMD.md)
+Dự đoán trên bản ghi gốc, checkpoint và chỉ số được lưu theo hướng và seed trong thư mục riêng của mỗi mô hình. `--output-dir` chọn thư mục đầu ra khác; `--data-dir` và `--onset-dir` chọn CSV gốc và thư mục `onsets/` của lượt MMD. Training ghi lại kết quả khi dùng cùng thư mục; chọn thư mục mới để giữ lượt trước. [Báo cáo đối chiếu](../RESULTS_MMD.md)
+
+Bảng kết quả cuối của cả Delta và Raw gồm F1 mean, macro F1 mean, recall mean, precision mean (lớp lỗi) và precision normal mean (lớp khỏe), lấy trung bình qua các seed theo từng hướng. Precision lớp khỏe là `TN / (TN + FN)`; nếu không có dự đoán khỏe thì tính bằng 0. `summary.csv` cũng lưu hai precision này cùng các thống kê chi tiết.
 
 Lượt huấn luyện lại dùng `--raw-from-start` cho Hoque (Raw) để đưa cửa sổ hoàn chỉnh đầu tiên vào train và suy luận. Hoque (Delta) dùng mốc 3 giây. [Lệnh chạy cả ba mô hình](../README.md#huấn-luyện-lại-và-so-sánh-theo-thời-điểm-dự-đoán)
 
-Để chấm kịch bản bằng checkpoint đã lưu, thêm `--evaluate-only` vào lệnh chạy của biến thể tương ứng. Cờ `--output-dir` chỉ đến thư mục chứa checkpoint và `--scenario-file` chỉ đến danh sách đoạn cần chấm.
+Để chấm kịch bản bằng checkpoint đã lưu, tạo danh sách đoạn bằng lệnh riêng rồi dùng `--evaluate-only`. File mặc định là `outputs/scenarios/scenarios.csv`. Các lệnh đánh giá chỉ đọc checkpoint, không huấn luyện lại và không tự tạo scenarios.
+
+```sh
+python main-detection/make_scenarios.py
+CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input delta --evaluate-only
+CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input raw --evaluate-only
+```
+
+Dùng cùng cờ `--raw-from-start` ở training và đánh giá nếu muốn Raw dự đoán từ cửa sổ đầu tiên. Kết quả chấm nằm trong `scenarios/` của từng mô hình. `--output-dir` chọn thư mục chứa checkpoint; `--scenario-file` chọn danh sách đoạn khác. Tạo danh sách riêng bằng `python main-detection/make_scenarios.py --output-dir outputs/scenarios/run_2 --onset-dir outputs/mmd_onset/<tên-lượt>/onsets`.
 
 ## Tái lập E3b
 

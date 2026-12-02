@@ -292,6 +292,7 @@ def main(argv=None, *, plot_only=False):
     parser.add_argument('--run-name')
     parser.add_argument('--warmup-seconds', type=float, help='override the initial duration excluded from the CSVs')
     parser.add_argument('--output-dir', type=Path, help='override the output directory relative to the working directory')
+    parser.add_argument('--data-dir', type=Path, help='override the source CSV directory relative to the working directory')
     if not plot_only:
         parser.add_argument('--overwrite', action='store_true', help='replace an existing run')
     args = parser.parse_args(argv)
@@ -305,6 +306,8 @@ def main(argv=None, *, plot_only=False):
             config['warmup_seconds'] = args.warmup_seconds
         if args.output_dir is not None:
             config['output_dir'] = str(args.output_dir.expanduser().resolve())
+        if args.data_dir is not None:
+            config['data_dir'] = str(args.data_dir.expanduser().resolve())
         validate(config)
         return plot_method(config) if plot_only else run_method(config, overwrite=args.overwrite)
     except (OSError, ValueError) as exc:

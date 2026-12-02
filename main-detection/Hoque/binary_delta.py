@@ -5,7 +5,8 @@ With --raw-from-start, Raw uses every complete window. The original Raw
 comparison uses the same start time as Delta. Training excludes F4 and
 windows whose centres are within 0.5 s of the onset.
 
-Run: python binary_delta.py [--input {delta,raw}] [--raw-from-start] [--evaluate-only]
+Training: python binary_delta.py --input {delta,raw}
+Scenario evaluation: python binary_delta.py --input {delta,raw} --evaluate-only
 """
 import argparse
 import json
@@ -19,13 +20,13 @@ from repo_cnn import CNN, SIGNALS, WIN, fit, predict_proba
 
 HERE = Path(__file__).resolve().parent
 RAW = HERE.parents[1] / 'data' / 'CSV_Files'
-RUN_DIR = HERE.parent / 'outputs' / 'mmd_no_warmup'
+RUN_DIR = HERE.parents[1] / 'outputs'
 ONSETS = HERE.parents[1] / 'outputs/mmd_onset/gpvs_13ch_no_warmup/onsets'
-SCENARIOS = RUN_DIR / 'scenarios.csv'
-OUT = RUN_DIR / 'Hoque/binary_delta'
+SCENARIOS = RUN_DIR / 'scenarios' / 'scenarios.csv'
+OUT = RUN_DIR / 'Hoque-Delta'
 WARMUP, BASE_LEN, GUARD, COHORT_START = 0.0, 3.0, 0.5, 0.0
 RECORDINGS, SEEDS = [0, 1, 2, 3, 5, 6, 7], [0, 1, 2, 3, 4]
-DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
 
 
 def read_onsets(folder):
@@ -36,6 +37,15 @@ def read_onsets(folder):
         if len(time):
             out[path.stem] = float(time.iloc[0])
     return out
+
+
+def read_scenarios(path):
+    path = Path(path)
+    if not path.is_file():
+        generator = HERE.parent / 'make_scenarios.py'
+        raise FileNotFoundError(f'Scenario file not found: {path}. Create it separately with '
+                                f'python "{generator}" --output "{path}".')
+    return pd.read_csv(path)
 
 
 def read(name, raw_dir=RAW):
@@ -81,7 +91,9 @@ def metrics(y, p, prob):
     tp, fp = int(((y == 1) & (p == 1)).sum()), int(((y == 0) & (p == 1)).sum())
     fn, tn = int(((y == 1) & (p == 0)).sum()), int(((y == 0) & (p == 0)).sum())
     f1, f1n = 2 * tp / max(2 * tp + fp + fn, 1), 2 * tn / max(2 * tn + fp + fn, 1)
-    return dict(f1=f1, macro_f1=(f1 + f1n) / 2, recall=tp / max(tp + fn, 1), false_alarm_rate=fp / max(fp + tn, 1),
+    return dict(f1=f1, macro_f1=(f1 + f1n) / 2, recall=tp / max(tp + fn, 1),
+                precision=tp / max(tp + fp, 1), precision_normal=tn / max(tn + fn, 1),
+                false_alarm_rate=fp / max(fp + tn, 1),
                 auroc=float(roc_auc_score(y, prob)), tp=tp, fp=fp, fn=fn, tn=tn)
 
 
@@ -139,12 +151,12 @@ def load_models(output, direction, options):
     return models
 
 
-def score_scenarios(output, direction, pieces, models, options):
+def score_scenarios(output, direction, pieces, models, options, raw_dir=RAW):
     frames = {seed: [] for seed, *_ in models}
     cache = {}
     for row in pieces.itertuples():
         if row.recording not in cache:
-            cache[row.recording] = read(row.recording)
+            cache[row.recording] = read(row.recording, raw_dir)
         onset = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
         end = getattr(row, 'crop_end', np.nan)
         x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=onset,
@@ -163,41 +175,66 @@ def score_scenarios(output, direction, pieces, models, options):
     print(f'{direction}: {len(models)} seeds, {len(pieces)} pieces', flush=True)
 
 
+def summarize(rows, output):
+    frame = pd.DataFrame(rows)
+    frame['precision'] = frame.tp / (frame.tp + frame.fp).clip(lower=1)
+    frame['precision_normal'] = frame.tn / (frame.tn + frame.fn).clip(lower=1)
+    summary = frame.groupby('direction')[['f1', 'macro_f1', 'recall', 'precision', 'precision_normal',
+                                          'false_alarm_rate', 'auroc']].agg(['mean', 'std'])
+    summary.columns = ['_'.join(c) for c in summary.columns]
+    summary.round(4).to_csv(output / 'summary.csv')
+    display_columns = {'f1_mean': 'F1 mean', 'macro_f1_mean': 'macro F1 mean',
+                       'recall_mean': 'recall mean', 'precision_mean': 'precision mean',
+                       'precision_normal_mean': 'precision normal mean'}
+    print(summary[list(display_columns)].rename(columns=display_columns).to_string(
+        float_format=lambda value: f'{value:.4f}'), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', choices=('delta', 'raw'), default='delta')
     parser.add_argument('--raw-from-start', action='store_true', help='train and score Raw from the first complete window')
     parser.add_argument('--output-dir', type=Path)
-    parser.add_argument('--scenario-file', type=Path, default=SCENARIOS)
+    parser.add_argument('--scenario-file', type=Path, default=SCENARIOS,
+                        help='scenario CSV, used only with --evaluate-only')
+    parser.add_argument('--data-dir', type=Path, default=RAW)
+    parser.add_argument('--onset-dir', type=Path, default=ONSETS)
     parser.add_argument('--evaluate-only', action='store_true', help='Score the scenarios with saved checkpoints')
     args = parser.parse_args()
     input_kind = args.input
     if args.raw_from_start and input_kind != 'raw':
         parser.error('--raw-from-start requires --input raw')
-    default_output = OUT.with_name(f'binary_{input_kind}' + ('_from_start' if args.raw_from_start else ''))
-    output = args.output_dir or default_output
+    default_output = RUN_DIR / f'Hoque-{input_kind.title()}'
+    output = (args.output_dir or default_output).expanduser().resolve()
     options = dict(input_kind=input_kind, raw_from_start=args.raw_from_start)
     print(f'Hoque ({input_kind.title()}), {DEVICE}, {torch.get_num_threads()} PyTorch threads', flush=True)
-    pieces = pd.read_csv(args.scenario_file)
-    if not args.evaluate_only:
-        onset = read_onsets(ONSETS)
-        data = {mode: source_training_data(mode, onset, **options) for mode in 'LM'}
+    print(f'Output: {output}', flush=True)
+    if args.evaluate_only:
+        try:
+            pieces = read_scenarios(args.scenario_file)
+        except FileNotFoundError as exc:
+            parser.error(str(exc))
+    else:
+        onset = read_onsets(args.onset_dir)
+        missing = [f'F{fault}{mode}' for mode in 'LM' for fault in RECORDINGS
+                   if fault != 0 and f'F{fault}{mode}' not in onset]
+        if missing:
+            parser.error(f'Missing confirmed onsets for {", ".join(missing)} in {args.onset_dir}. '
+                         'Run python -m mmd_onset.run or select --onset-dir.')
+        data = {mode: source_training_data(mode, onset, raw_dir=args.data_dir, **options) for mode in 'LM'}
     rows = []
     for source, target in (('L', 'M'), ('M', 'L')):
         direction = f'{source}_to_{target}'
         if args.evaluate_only:
             models = load_models(output, direction, options)
+            score_scenarios(output, direction, pieces[pieces['mode'] == target], models, options,
+                            raw_dir=args.data_dir)
         else:
             models, metrics_rows = train_direction(output, direction, data[source], data[target], options)
             rows.extend(metrics_rows)
-        score_scenarios(output, direction, pieces[pieces['mode'] == target], models, options)
     if args.evaluate_only:
         return
-    frame = pd.DataFrame(rows)
-    summary = frame.groupby('direction')[['f1', 'macro_f1', 'recall', 'false_alarm_rate', 'auroc']].agg(['mean', 'std'])
-    summary.columns = ['_'.join(c) for c in summary.columns]
-    summary.round(4).to_csv(output / 'summary.csv')
-    print(summary.round(4).to_string())
+    summarize(rows, output)
 
 
 if __name__ == '__main__':

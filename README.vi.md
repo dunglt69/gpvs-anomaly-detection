@@ -50,20 +50,23 @@ Cả ba mô hình huấn luyện trên một chế độ và kiểm tra trên ch
 
 ### Huấn luyện và đánh giá
 
-Sau khi chạy `mmd_onset`, tạo 68 đoạn kiểm tra dùng chung rồi chạy hai baseline. Tập kiểm tra gồm 14 bản ghi gốc, 36 đoạn có onset ở giây thứ 1, 1,5 hoặc 2 tính từ đầu đoạn và 18 đoạn khỏe. Mỗi lệnh baseline huấn luyện và đánh giá cả hai hướng.
+Sau khi chạy `mmd_onset`, có thể huấn luyện từng baseline độc lập. Training chỉ dùng bản ghi gốc và onset đã lưu, không đọc hoặc tạo scenarios. Kết quả nằm riêng tại `outputs/Hoque-Raw/` và `outputs/Hoque-Delta/` ở gốc repo.
 
 ```bash
-gpvs_run="main-detection/outputs/reproduction_$(date -u +%Y%m%d_%H%M%S)"
-export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+export CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
 
-python main-detection/make_scenarios.py --output "$gpvs_run/scenarios.csv"
+python main-detection/Hoque/binary_delta.py --input raw --raw-from-start
+python main-detection/Hoque/binary_delta.py --input delta
 
-python main-detection/Hoque/binary_delta.py --input raw --raw-from-start \
-  --output-dir "$gpvs_run/Hoque/binary_raw" --scenario-file "$gpvs_run/scenarios.csv"
+# Tạo danh sách đoạn độc lập, lưu vào outputs/scenarios/:
+python main-detection/make_scenarios.py
 
-python main-detection/Hoque/binary_delta.py --input delta \
-  --output-dir "$gpvs_run/Hoque/binary_delta" --scenario-file "$gpvs_run/scenarios.csv"
+# Chấm checkpoint đã lưu, không training lại:
+python main-detection/Hoque/binary_delta.py --input raw --raw-from-start --evaluate-only
+python main-detection/Hoque/binary_delta.py --input delta --evaluate-only
 ```
+
+Tập scenarios có 14 bản ghi gốc, 36 đoạn có onset ở giây thứ 1, 1,5 hoặc 2 và 18 đoạn khỏe. Dự đoán được lưu vào `scenarios/` bên trong thư mục từng mô hình. Dùng `--output-dir` để chọn lượt khác; training và tạo scenarios hỗ trợ `--data-dir`, `--onset-dir`. Khi dùng lượt MMD khác, chỉ rõ thư mục `onsets/` của lượt đó. [Lệnh độc lập và cấu trúc đầu ra](main-detection/README.md#cài-đặt-và-chạy-lại)
 
 ### Kết quả trên các kịch bản
 
@@ -82,13 +85,12 @@ MELD-CNN dùng CNN residual 1D với 140 đặc trưng qua 32 bước thời gia
 
 ### Huấn luyện và đánh giá
 
-Dùng cùng biến `gpvs_run` và danh sách đoạn kiểm tra đã tạo ở trên. Lệnh huấn luyện lưu checkpoint sau 60 epoch cho từng seed. Lệnh chấm kịch bản dùng những checkpoint đó trên các đoạn đích.
+MELD-CNN huấn luyện độc lập, lưu vào `outputs/MELD-CNN/`. Lệnh training lưu checkpoint sau 60 epoch cho từng seed và không cần scenarios. Lệnh chấm riêng đọc `outputs/scenarios/scenarios.csv` và checkpoint đã lưu.
 
 ```bash
-python main-detection/MELD-CNN/train.py --output-dir "$gpvs_run/MELD-CNN"
+python main-detection/MELD-CNN/train.py
 
-python main-detection/MELD-CNN/scenarios.py \
-  --output-dir "$gpvs_run/MELD-CNN" --scenario-file "$gpvs_run/scenarios.csv"
+python main-detection/MELD-CNN/scenarios.py
 ```
 
 ### Kết quả trên các kịch bản
@@ -102,11 +104,11 @@ python main-detection/MELD-CNN/scenarios.py \
 
 ## So sánh kết quả và kết luận
 
-Sau khi chạy cả ba mô hình, tạo báo cáo và các CSV theo seed và kịch bản. Khi đã có kết quả onset, `python main-detection/retrain.py` cũng chạy toàn bộ quy trình huấn luyện và đánh giá bằng một lệnh.
+Sau khi cả ba mô hình đã có dự đoán scenarios, tạo báo cáo và CSV theo seed/kịch bản trong `outputs/comparison/`. Khi đã có onset và scenarios, có thể dùng `python main-detection/retrain.py` để chạy cả ba mô hình và đánh giá bằng một lệnh; đầu ra và log vẫn nằm riêng trong thư mục từng mô hình.
 
 ```bash
-python main-detection/compare_starts.py "$gpvs_run"
-cat "$gpvs_run/RESULTS.md"
+python main-detection/compare_starts.py
+cat outputs/RESULTS.md
 ```
 
 Bảng ghi F1 lớp lỗi trung bình trên bản ghi đích gốc. Cột đầu chấm từ cửa sổ đầu tiên từng mô hình có dự đoán. Cột dùng chung chấm trên cùng các cửa sổ có tâm từ giây thứ 3 và có dự đoán của cả ba mô hình. [Báo cáo có precision, recall và FPR](main-detection/RESULTS_MMD.md)
