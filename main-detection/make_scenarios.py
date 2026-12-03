@@ -56,7 +56,7 @@ def main(output=None, *, data_dir=DATA, onset_dir=ONSETS):
             pieces.append(('healthy_start', 0.0, t - ONSET_GUARD))
         for scenario, start, crop_end in pieces:
             end = times[-1] if crop_end is None else crop_end
-            if end - start < 1.0:
+            if start < 0.0 or end - start < 1.0:
                 continue
             crop_start = round(start, 6)
             first_time = times[np.searchsorted(times, crop_start)]
@@ -64,11 +64,12 @@ def main(output=None, *, data_dir=DATA, onset_dir=ONSETS):
                              crop_end=crop_end,
                              onset_in_crop=np.nan if healthy or scenario == 'healthy_start'
                              else float(onset[name]) - first_time))
-    table = pd.DataFrame(rows)
+    table = pd.DataFrame(rows, columns=['scenario', 'recording', 'mode', 'crop_start', 'crop_end', 'onset_in_crop'])
     table.insert(0, 'piece', range(len(table)))
     output.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(output, index=False)
-    print(table.groupby(['mode', 'scenario']).size().unstack(0).to_string())
+    if len(table):
+        print(table.groupby(['mode', 'scenario']).size().unstack(0).to_string())
     print(f'Scenarios: {output.resolve()}', flush=True)
     return output
 
