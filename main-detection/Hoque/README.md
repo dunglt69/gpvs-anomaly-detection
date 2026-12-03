@@ -20,6 +20,8 @@ CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input raw
 
 Dự đoán trên bản ghi gốc, checkpoint và chỉ số được lưu theo hướng và seed trong thư mục riêng của mỗi mô hình. `--output-dir` chọn thư mục đầu ra khác; `--data-dir` và `--onset-dir` chọn CSV gốc và thư mục `onsets/` của lượt MMD. Training ghi lại kết quả khi dùng cùng thư mục; chọn thư mục mới để giữ lượt trước. [Báo cáo đối chiếu](../RESULTS_MMD.md)
 
+`binary_delta.py` và `binary_delta_healthy_probe.py` hỗ trợ `--device auto`, `--device cpu` hoặc `--device cuda`. Không truyền cờ sẽ giữ cách chọn thiết bị hiện tại. Timestamp không hữu hạn, không tăng, giá trị NaN/Inf và đoạn cắt không có cửa sổ hoàn chỉnh được báo lỗi; các kiểm tra này không tự lọc dữ liệu hoặc thay đổi tập cửa sổ đánh giá.
+
 Bảng kết quả cuối của cả Delta và Raw gồm F1 mean, macro F1 mean, recall mean, precision mean (lớp lỗi) và precision normal mean (lớp khỏe), lấy trung bình qua các seed theo từng hướng. Precision lớp khỏe là `TN / (TN + FN)`; nếu không có dự đoán khỏe thì tính bằng 0. `summary.csv` cũng lưu hai precision này cùng các thống kê chi tiết.
 
 Lượt huấn luyện lại dùng `--raw-from-start` cho Hoque (Raw) để đưa cửa sổ hoàn chỉnh đầu tiên vào train và suy luận. Hoque (Delta) dùng mốc 3 giây. [Lệnh chạy cả ba mô hình](../README.md#huấn-luyện-lại-và-so-sánh-theo-thời-điểm-dự-đoán)

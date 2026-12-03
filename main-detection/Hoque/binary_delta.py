@@ -29,6 +29,23 @@ RECORDINGS, SEEDS = [0, 1, 2, 3, 5, 6, 7], [0, 1, 2, 3, 4]
 DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
 
 
+def resolve_device(requested=None):
+    device = DEVICE if requested is None else requested
+    if device == 'auto':
+        device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
+    if str(device).startswith('cuda') and not torch.cuda.is_available():
+        print('WARNING: CUDA requested but not available; falling back to cpu', flush=True)
+        return 'cpu'
+    return 'cuda:0' if device == 'cuda' else device
+
+
+def _validate_recording(times, values, label='recording'):
+    """Reject malformed input without filtering samples or changing the cohort."""
+    if (len(times) < 2 or not np.isfinite(times).all() or not np.isfinite(values).all()
+            or (np.diff(times) <= 0).any()):
+        raise ValueError(f'{label}: require finite data and strictly increasing timestamps')
+
+
 def read_onsets(folder):
     """Recording -> estimated boundary (original file time, column Time); F0/F4 files are empty."""
     out = {}
@@ -50,14 +67,21 @@ def read_scenarios(path):
 
 def read(name, raw_dir=RAW):
     d = pd.read_csv(raw_dir / f'{name}.csv')
-    return d.Time.to_numpy(), d[SIGNALS].to_numpy(np.float32)
+    times, values = d.Time.to_numpy(), d[SIGNALS].to_numpy(np.float32)
+    _validate_recording(times, values, name)
+    return times, values
 
 
 def waveform_windows(times, values, crop_start=0.0, *, crop_end=None):
     """Return raw non-overlapping windows and their positions relative to the crop."""
+    _validate_recording(times, values)
     keep = times >= crop_start
     if crop_end is not None:
         keep &= times < crop_end
+    if not keep.any():
+        raise ValueError(f'empty crop for start={crop_start}, end={crop_end}')
+    if np.count_nonzero(keep) < WIN:
+        raise ValueError(f'crop has no complete {WIN}-sample window')
     t, v = times[keep] - times[keep][0], values[keep]
     starts = np.arange(0, len(t) - WIN + 1, WIN)
     center = t[starts + WIN // 2]
@@ -74,9 +98,13 @@ def reference_rows(center):
 def windows(times, values, crop_start=0.0, onset=None, *, crop_end=None,
             input_kind='delta', raw_from_start=False):
     """Return waveform inputs and shared window labels."""
+    if input_kind not in ('delta', 'raw'):
+        raise ValueError(f'Unknown input_kind: {input_kind!r}')
     x, starts, center = waveform_windows(times, values, crop_start, crop_end=crop_end)
     if input_kind == 'delta':
         base_rows = reference_rows(center)
+        if not base_rows.any():
+            raise ValueError('Delta crop has no reference windows')
         x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
     label = np.zeros(len(center), dtype=int) if onset is None else (center >= onset).astype(int)
     near = np.zeros(len(center), dtype=bool) if onset is None else np.abs(center - onset) < GUARD
@@ -111,14 +139,15 @@ def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta', raw_fr
     return np.concatenate(xs), pd.concat(metadata, ignore_index=True)
 
 
-def train_direction(output, direction, source_data, target_data, options):
+def train_direction(output, direction, source_data, target_data, options, device=None):
+    device = resolve_device(device)
     xs, ms = source_data
     xt, mt = target_data
     models, rows = [], []
     for seed in SEEDS:
-        model, mu, sd, classes = fit(xs, ms.label.to_numpy(), seed, DEVICE)
+        model, mu, sd, classes = fit(xs, ms.label.to_numpy(), seed, device)
         assert list(classes) == [0, 1]
-        prob = predict_proba(model, mu, sd, xt, DEVICE)[:, 1]
+        prob = predict_proba(model, mu, sd, xt, device)[:, 1]
         out = output / direction / f'seed_{seed}'
         out.mkdir(parents=True, exist_ok=True)
         torch.save(dict(model_state={k: v.cpu() for k, v in model.state_dict().items()},
@@ -135,7 +164,8 @@ def train_direction(output, direction, source_data, target_data, options):
     return models, rows
 
 
-def load_models(output, direction, options):
+def load_models(output, direction, options, device=None):
+    device = resolve_device(device)
     paths = sorted((output / direction).glob('seed_*/checkpoint.pt'))
     if not paths:
         raise FileNotFoundError(f'No checkpoints in {output / direction}. Train this variant first.')
@@ -144,14 +174,15 @@ def load_models(output, direction, options):
         bundle = torch.load(path, map_location='cpu', weights_only=True)
         if bundle['direction'] != direction or any(bundle[k] != v for k, v in options.items()):
             raise ValueError(f'Checkpoint settings do not match the evaluation in {path}')
-        model = CNN(len(SIGNALS), len(bundle['classes'])).to(DEVICE)
+        model = CNN(len(SIGNALS), len(bundle['classes'])).to(device)
         model.load_state_dict(bundle['model_state'])
         model.eval()
         models.append((bundle['seed'], model, bundle['mean'].numpy(), bundle['std'].numpy()))
     return models
 
 
-def score_scenarios(output, direction, pieces, models, options, raw_dir=RAW):
+def score_scenarios(output, direction, pieces, models, options, raw_dir=RAW, device=None):
+    device = resolve_device(device)
     frames = {seed: [] for seed, *_ in models}
     cache = {}
     for row in pieces.itertuples():
@@ -162,7 +193,7 @@ def score_scenarios(output, direction, pieces, models, options, raw_dir=RAW):
         x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=onset,
                           crop_end=None if np.isnan(end) else end, **options)
         for seed, model, mu, sd in models:
-            prob = predict_proba(model, mu, sd, x, DEVICE)[:, 1]
+            prob = predict_proba(model, mu, sd, x, device)[:, 1]
             frames[seed].append(meta.assign(
                 recording=row.recording, piece=row.piece, scenario=row.scenario,
                 p_fault=np.where(meta.decided, prob, np.nan),
@@ -200,14 +231,16 @@ def main():
     parser.add_argument('--data-dir', type=Path, default=RAW)
     parser.add_argument('--onset-dir', type=Path, default=ONSETS)
     parser.add_argument('--evaluate-only', action='store_true', help='Score the scenarios with saved checkpoints')
+    parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override torch device')
     args = parser.parse_args()
     input_kind = args.input
     if args.raw_from_start and input_kind != 'raw':
         parser.error('--raw-from-start requires --input raw')
+    device = resolve_device(args.device)
     default_output = RUN_DIR / f'Hoque-{input_kind.title()}'
     output = (args.output_dir or default_output).expanduser().resolve()
     options = dict(input_kind=input_kind, raw_from_start=args.raw_from_start)
-    print(f'Hoque ({input_kind.title()}), {DEVICE}, {torch.get_num_threads()} PyTorch threads', flush=True)
+    print(f'Hoque ({input_kind.title()}), {device}, {torch.get_num_threads()} PyTorch threads', flush=True)
     print(f'Output: {output}', flush=True)
     if args.evaluate_only:
         try:
@@ -226,11 +259,11 @@ def main():
     for source, target in (('L', 'M'), ('M', 'L')):
         direction = f'{source}_to_{target}'
         if args.evaluate_only:
-            models = load_models(output, direction, options)
+            models = load_models(output, direction, options, device=device)
             score_scenarios(output, direction, pieces[pieces['mode'] == target], models, options,
-                            raw_dir=args.data_dir)
+                            raw_dir=args.data_dir, device=device)
         else:
-            models, metrics_rows = train_direction(output, direction, data[source], data[target], options)
+            models, metrics_rows = train_direction(output, direction, data[source], data[target], options, device=device)
             rows.extend(metrics_rows)
     if args.evaluate_only:
         return

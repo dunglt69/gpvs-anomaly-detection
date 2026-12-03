@@ -27,7 +27,7 @@ Phương pháp tìm hồi cứu một mốc chuyển tiếp cho mỗi bản ghi 
 
 ## Chạy và đọc đầu ra
 
-Cài thư viện và đặt dữ liệu theo [README tiếng Việt](../README.vi.md#cài-đặt-môi-trường). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds` bằng 0 để giữ dữ liệu từ mẫu đầu. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
+Cài thư viện và đặt dữ liệu theo [README tiếng Việt](../README.vi.md#cài-đặt-môi-trường). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds: 0.0` và `onset.search_start_seconds: 0.5`: giữ dữ liệu từ mẫu đầu để tính descriptor, chuẩn hóa và hiệu chuẩn F0, nhưng chỉ xét điểm cắt ứng viên từ giây 0,5. Dữ liệu trước giây 0,5 vẫn có thể làm ngữ cảnh bên trái của điểm cắt; mỗi điểm cắt cần đủ dữ liệu hai phía theo ngữ cảnh của nhánh. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
 
 ```sh
 python -m mmd_onset.run
@@ -53,6 +53,8 @@ MMD onset chạy độc lập, không chạy model hoặc tạo scenarios. `--da
 ## Đối chiếu với công trình trước
 
 ### Repo Hoque
+
+Các số MMD trong bảng dưới dùng `warmup_seconds: 0.0` và `onset.search_start_seconds: 0.5`. Khi đổi cấu hình, cần chạy lại MMD và chọn đúng thư mục onset mới cho các bước tạo scenarios, train và đánh giá.
 
 Repo `gpvs-fault-detection` ước lượng một điểm cắt hồi cứu cho từng bản ghi để gán nhãn cửa sổ trong E3. README của repo ghi F4 nằm ngoài E3 vì onset không định vị được. Phép thử E2 đạt macro-F1 1,000 ngay trên các cửa sổ trước lỗi khi chia ngẫu nhiên, minh họa rủi ro mô hình học đặc trưng nhận diện bản ghi. [Repo Hoque, quy trình và giới hạn](https://github.com/KhandokerSamiulHoque/gpvs-fault-detection)
 

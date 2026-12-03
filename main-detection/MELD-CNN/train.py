@@ -172,8 +172,11 @@ def main():
     ap.add_argument('--output-dir', type=Path)
     ap.add_argument('--data-dir', type=Path)
     ap.add_argument('--onset-dir', type=Path)
+    ap.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override train.device')
     args = ap.parse_args()
     cfg = load_config()
+    if args.device is not None:
+        cfg['train']['device'] = args.device
     for key in ('output_dir', 'data_dir', 'onset_dir'):
         value = getattr(args, key)
         if value is not None:

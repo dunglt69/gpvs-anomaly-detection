@@ -49,7 +49,7 @@ mmd_floor: 1.0e-06                    # chặn dưới khi chia cho cực đại
 
 # --- Chọn onset ----------------------------------------------------------------
 onset:
-  search_start_seconds: 0.5
+  search_start_seconds: 0.5        # chọn onset từ 0,5 s; vẫn dùng dữ liệu từ mẫu đầu để tính toán
   search_end_margin_seconds: 0.0
   # Nhánh short-context Energy MMD (bắt chuyển tiếp nhanh)
   short_contexts_seconds: [0.04, 0.08, 0.16]

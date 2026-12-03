@@ -18,6 +18,14 @@ Các đường dẫn mặc định trong `config.yaml` tính từ thư mục ch�
 
 `train.device: auto` trong `config.yaml` tự chọn CUDA GPU 0 (`cuda:0`) khi PyTorch nhận được CUDA; nếu không, chương trình dùng CPU. Có thể đặt `device: cpu` để chạy trên CPU. Khi khởi động, chương trình in thiết bị và tên GPU đang dùng. Bước đọc CSV và tính đặc trưng MMD/Energy vẫn chạy trên CPU.
 
+`train.py` và `scenarios.py` hỗ trợ `--device auto`, `--device cpu` hoặc `--device cuda` để ghi đè thiết bị cho lượt chạy. Khi không truyền cờ, cấu hình thiết bị hiện tại được giữ nguyên. Khi đối chiếu kết quả, dùng cùng dữ liệu, seed và thiết bị.
+
+Phần tạo đặc trưng dùng chung descriptor, ma trận khoảng cách, Gaussian kernel và bảng tổng tích lũy giữa các context và lag. Bank/scaler vẫn được fit theo cách cũ trên dữ liệu nguồn; ranh giới cửa sổ, tọa độ thời gian, mask, thứ tự 140 kênh và cách chấm metric được giữ nguyên. Dữ liệu hoặc timestamp không hợp lệ và đoạn cắt rỗng được báo lỗi, không tự lọc mẫu để tiếp tục. Kiểm tra tương đương với đường tính cũ bằng `python -m pytest main-detection/tests/test_feature_reuse.py -q`.
+
+Kiểm chứng ngày 2026-12-03 trên CPU: 47 test qua với `python -m pytest main-detection/tests mmd_onset/tests leakage/tests -q`; đặc trưng và metadata khớp trên 28 trường hợp bản ghi/bank và 68 đoạn kịch bản. Train mới M→L, seed 0, đủ 60 epoch cho cùng 31 tensor trọng số, lịch sử loss, dự đoán và metric như bản đối chiếu trước tối ưu. Đây là kiểm tra tương đương một seed, không phải lượt huấn luyện mới đủ năm seed.
+
+Chấm lại cùng 10 checkpoint đã có (seed 0–4, hai hướng) trên 68 đoạn cho nhãn dự đoán, metric cửa sổ và metric sự kiện giống trước tối ưu; sai khác xác suất lớn nhất là `2.3e-7`. F1 lớp lỗi trung bình trên bản ghi gốc: L→M `0.968491`, M→L `0.944942`. Đo riêng `raw_sequences` cho `F1M` với bank F0L, trung vị ba lượt trên CPU: `11.332 s → 3.651 s` (khoảng `3.10×`); phép đo không gồm đọc CSV, fit bank hoặc train CNN và không suy ra thời gian toàn pipeline/GPU. Onset giữ `warmup_seconds: 0.0`, `search_start_seconds: 0.5` và cách hiệu chuẩn hiện tại.
+
 Terminal hiển thị tiến trình đọc dữ liệu, trích xuất đặc trưng và từng epoch/batch, gồm loss, learning rate, tốc độ và thời gian còn lại của epoch. Cài thư viện bổ sung bằng `python -m pip install -r requirements.txt` từ thư mục gốc của repo.
 
 Bảng kết quả cuối gồm F1 mean, macro F1 mean, recall mean, precision mean (lớp lỗi) và precision normal mean (lớp khỏe), lấy trung bình qua các seed theo từng hướng. Precision lớp khỏe là `TN / (TN + FN)`; nếu không có dự đoán khỏe thì tính bằng 0. `summary.csv` cũng lưu hai precision này cùng các thống kê chi tiết.

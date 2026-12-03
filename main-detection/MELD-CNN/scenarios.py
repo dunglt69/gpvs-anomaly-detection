@@ -21,8 +21,11 @@ def main():
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scenario-file', type=Path)
     parser.add_argument('--data-dir', type=Path)
+    parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override train.device')
     args = parser.parse_args()
     cfg = load_config()
+    if args.device is not None:
+        cfg['train']['device'] = args.device
     if args.data_dir is not None:
         cfg['data_dir'] = str(args.data_dir.expanduser().resolve())
     device = resolve_device(cfg['train'].get('device', 'auto'))
