@@ -21,10 +21,13 @@ def main():
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scenario-file', type=Path)
     parser.add_argument('--data-dir', type=Path)
+    parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override torch device')
     args = parser.parse_args()
     cfg = load_config()
     if args.data_dir is not None:
         cfg['data_dir'] = str(args.data_dir.expanduser().resolve())
+    if args.device is not None:
+        cfg['train']['device'] = args.device
     device = resolve_device(cfg['train'].get('device', 'auto'))
     output = (args.output_dir or Path(cfg['output_dir'])).expanduser().resolve()
     scenario_file = args.scenario_file or Path(cfg['scenario_file'])

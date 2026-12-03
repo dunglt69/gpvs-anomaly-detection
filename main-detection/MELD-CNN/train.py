@@ -172,12 +172,15 @@ def main():
     ap.add_argument('--output-dir', type=Path)
     ap.add_argument('--data-dir', type=Path)
     ap.add_argument('--onset-dir', type=Path)
+    ap.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override torch device')
     args = ap.parse_args()
     cfg = load_config()
     for key in ('output_dir', 'data_dir', 'onset_dir'):
         value = getattr(args, key)
         if value is not None:
             cfg[key] = str(value.expanduser().resolve())
+    if args.device is not None:
+        cfg['train']['device'] = args.device
     needed = [f'F{fault}{mode}' for mode in ('L', 'M') for fault in cfg['recordings'] if fault != 0]
     onset_table = read_onsets(cfg['onset_dir'])
     missing = [name for name in needed if name not in onset_table]
