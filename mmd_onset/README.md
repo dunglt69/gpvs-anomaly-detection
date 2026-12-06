@@ -41,6 +41,18 @@ MMD onset chạy độc lập, không chạy model hoặc tạo scenarios. `--da
 
 Để chạy kiểm thử, cài `python -m pip install pytest` rồi chạy `python -m pytest mmd_onset/tests -q`.
 
+### Độ nhạy của quy tắc chọn onset
+
+Chạy từ thư mục gốc của repo.
+
+```bash
+python -m mmd_onset.sensitivity --baseline-run outputs/mmd_onset/gpvs_13ch_no_warmup
+```
+
+Mỗi cấu hình thay một tham số, gồm cổng ED `4.5, 5, 5.5, 6, 6.5, 7, 8`, cổng Gaussian biên `1.5, 1.75, 2, 2.25, 2.5` hoặc tỷ lệ giữ đỉnh Gaussian `0.90, 0.925, 0.95, 0.975, 0.99`. Các lượt dùng chung điểm và ngưỡng F0. Cấu hình mặc định được chấm một lần và đối chiếu với onset đã lưu nếu truyền `--baseline-run`.
+
+Kết quả vào `outputs/mmd_onset/onset_parameter_sensitivity/`. `summary.csv` tổng hợp số onset, nhánh được chọn, số mốc thay đổi và độ dịch tối đa. `per_recording.csv` lưu cả tọa độ lưới và tọa độ cuối. `healthy_controls.csv` lưu tám kiểm tra phát triển, gồm đánh giá chéo hai nửa F0 và các đoạn đầu đến giây thứ 7 của F6/F7 được xem là khỏe. Các phép kiểm tra dùng lại cùng những lần thu GPVS-Faults.
+
 | Đầu ra | Nội dung |
 |---|---|
 | `onsets/<file>.csv` | Tối đa một dòng. `sample_index` và `Time` định vị mốc cuối trong CSV gốc. `elapsed` là thời gian kể từ mẫu đầu tiên của bản ghi gốc. Các cột `coarse_*` ghi mốc lưới. |
