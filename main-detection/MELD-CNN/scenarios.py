@@ -5,6 +5,7 @@ Windows with fewer than 32 descriptors are written with decided = False and p_fa
 Run: python scenarios.py [--output-dir DIR] [--scenario-file CSV]
 """
 import argparse
+from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
@@ -13,17 +14,19 @@ import torch
 
 import features as F
 from model import BinaryCNN1D, predict_proba, resolve_device
-from train import load_config, other
+from train import HERE, load_config, other
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=None, help='path to config.yaml')
+    parser.add_argument('--directions', nargs='+', default=['L', 'M'], choices=['L', 'M'], help='source modes')
     parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--scenario-file', type=Path)
     parser.add_argument('--data-dir', type=Path)
     parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override train.device')
     args = parser.parse_args()
-    cfg = load_config()
+    cfg = load_config() if args.config is None else load_config(args.config)
     if args.device is not None:
         cfg['train']['device'] = args.device
     if args.data_dir is not None:
@@ -38,17 +41,25 @@ def main():
         parser.error(f'No checkpoints found in {output}. Train MELD-CNN first or select --output-dir.')
     print(f'Scenario predictions: {output / "scenarios"}', flush=True)
     pieces = pd.read_csv(scenario_file)
-    cohort_cfg = dict(cfg, start_seconds=0.0)
-    for source in ('L', 'M'):
+    for source in args.directions:
         direction = f'{source}_to_{other(source)}'
         paths = sorted((output / direction).glob('seed_*/checkpoint.pt'))
         if not paths:
             continue
         bundles = [torch.load(p, map_location='cpu', weights_only=True) for p in paths]
         bank, scaler = bundles[0]['bank'], bundles[0]['scaler']  # source-only and identical across seeds
+        eval_cfg = deepcopy(bundles[0]['config'])
+        eval_cfg['data_dir'] = cfg['data_dir']
+        eval_cfg['train']['device'] = cfg['train'].get('device', 'auto')
+        expected_components = F.selected_components(eval_cfg)
+        cohort_cfg = dict(eval_cfg, start_seconds=0.0)
+        cohort_start = cohort_cfg['start_seconds']
         models = []
         for b in bundles:
             assert b['bank'] == bank and b['scaler'] == scaler
+            assert b['in_channels'] == bundles[0]['in_channels']
+            assert F.selected_components(b['config']) == expected_components
+            assert b['config']['warmup_seconds'] == eval_cfg['warmup_seconds']
             settings = b['config']['model']
             m = BinaryCNN1D(b['in_channels'], settings['hidden_features'], settings['dropout'])
             m.load_state_dict(b['model_state'])
@@ -57,19 +68,19 @@ def main():
         recs = {}
         for row in pieces[pieces['mode'] == other(source)].itertuples():
             if row.recording not in recs:
-                recs[row.recording] = F.read_recording(Path(cfg['data_dir']) / f'{row.recording}.csv', cfg)
+                recs[row.recording] = F.read_recording(Path(eval_cfg['data_dir']) / f'{row.recording}.csv', eval_cfg)
             end = getattr(row, 'crop_end', np.nan)
             piece = F.crop(recs[row.recording], row.crop_start, None if np.isnan(end) else end)
             onset = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
             cohort = F.window_metadata(piece, cohort_cfg, onset)
-            base, lag, meta = F.raw_sequences(piece, bank, cfg)  # label-free
-            x = F.assemble(base, lag, scaler, cfg)
+            base, lag, meta = F.raw_sequences(piece, bank, eval_cfg)  # label-free
+            x = F.assemble(base, lag, scaler, eval_cfg)
             for seed, model in models:
                 p = meta[['right_sample_index']].assign(p_fault=predict_proba(model, x, device))
                 f = cohort.merge(p, on='right_sample_index', how='left')
                 frames[seed].append(f.assign(piece=row.piece, scenario=row.scenario, decided=f.p_fault.notna(),
-                                             time_since_start=f.center_time - cfg['warmup_seconds'],
-                                             onset_since_start=np.nan if onset is None else onset - cfg['warmup_seconds']))
+                                             time_since_start=f.center_time - cohort_start,
+                                             onset_since_start=np.nan if onset is None else onset - cohort_start))
         out = output / 'scenarios' / direction
         out.mkdir(parents=True, exist_ok=True)
         for seed, parts in frames.items():

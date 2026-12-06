@@ -40,28 +40,36 @@ def fit(Xtr, ytr, seed, device='cpu'):
     w = torch.tensor(len(ytr) / (len(classes) * counts), dtype=torch.float32)
     model = CNN(Xtr.shape[1], len(classes)).to(device)
     opt = torch.optim.Adam(model.parameters(), lr=LR)
-    loss_fn = nn.CrossEntropyLoss(weight=w.to(device))
+    w_dev = w.to(device)
+    loss_fn = nn.CrossEntropyLoss(weight=w_dev)
     g = torch.Generator().manual_seed(seed)
     for epoch in range(1, EPOCHS + 1):
         model.train()
         perm = torch.randperm(len(Xtr_t), generator=g)
-        total = 0.
+        total_loss, total_weight = 0.0, 0.0
         with tqdm(range(0, len(perm), BATCH), desc=f'Hoque seed={seed} epoch {epoch}/{EPOCHS}',
                   unit='batch', file=sys.stdout, dynamic_ncols=True, mininterval=1.) as progress:
             for i in progress:
                 b = perm[i:i + BATCH]
+                yb = ytr_i[b].to(device)
                 opt.zero_grad()
-                loss = loss_fn(model(Xtr_t[b].to(device)), ytr_i[b].to(device))
+                loss = loss_fn(model(Xtr_t[b].to(device)), yb)
                 loss.backward()
                 opt.step()
-                total += float(loss.detach()) * len(b)
-                progress.set_postfix(loss=f'{total / (i + len(b)):.5f}', lr=f'{LR:.2e}', refresh=False)
+                batch_weight = float(w_dev[yb].sum().item())
+                total_loss += float(loss.detach().item()) * batch_weight
+                total_weight += batch_weight
+                progress.set_postfix(loss=f'{total_loss / total_weight:.5f}', lr=f'{LR:.2e}', refresh=False)
     model.eval()
     return model, mu, sd, classes
 
 
 @torch.no_grad()
 def predict_proba(model, mu, sd, X, device='cpu'):
-    Xt = torch.tensor((X - mu) / sd)
+    model.eval()
+    if not len(X):
+        n_cls = getattr(getattr(model, 'net', [None])[-1], 'out_features', 2)
+        return np.zeros((0, n_cls), dtype=np.float32)
+    Xt = torch.as_tensor((X - mu) / sd, dtype=torch.float32)
     return torch.cat([model(Xt[i:i + 1024].to(device)).softmax(1).cpu()
-                      for i in range(0, len(Xt), 1024)]).numpy() if len(X) else np.zeros((0, 2))
+                      for i in range(0, len(Xt), 1024)]).numpy()

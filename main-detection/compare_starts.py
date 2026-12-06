@@ -23,7 +23,9 @@ def summarize(windows, output, name):
     )
     scores = scores.merge(counts.reset_index(), on=keys, validate='one_to_one')
     scores.to_csv(output / f'{name}_windows_per_seed.csv', index=False)
-    summary = scores.groupby(GROUPS)[[*METRICS, 'windows', 'fault_windows']].mean()
+    means = scores.groupby(GROUPS)[[*compare.WINDOW_METRIC_COLS, 'windows', 'fault_windows']].mean()
+    stds = scores.groupby(GROUPS)[compare.WINDOW_METRIC_COLS].std().add_suffix('_std')
+    summary = means.join(stds)
     summary.to_csv(output / f'{name}_window_summary.csv')
     return summary.reset_index()
 

@@ -1,4 +1,4 @@
-# MELD-CNN uses causal MMD/Energy and lag channels. First decision at about 0.34 s.
+# MELD-CNN uses causal MMD/Energy and lag score channels (130 channels; no clock masks). First decision at ~0.36 s.
 data_dir: ../../data/CSV_Files                          # relative to this file
 onset_dir: ../../outputs/mmd_onset/gpvs_13ch_no_warmup/onsets
 scenario_file: ../../outputs/scenarios/scenarios.csv
@@ -6,7 +6,7 @@ output_dir: ../../outputs/MELD-CNN
 seeds: [0, 1, 2, 3, 4]
 recordings: [0, 1, 2, 3, 5, 6, 7]                      # F4 has no onset
 sample_rate_hz: 10000
-warmup_seconds: 0.0         # descriptor windows start at the first sample
+warmup_seconds: 0.025       # skip the 20 ms Simulink virtual PMU startup hold (~0.36 s first decision)
 startup_seconds: 3.0        # source F0 calibration (bank) uses t >= 3 s only
 start_seconds: 0.0          # earliest evaluation time and lag reference
 onset_guard_seconds: 0.5    # training / window metrics drop |centre - onset| < 0.5 s
@@ -14,6 +14,7 @@ evaluation_window_samples: 200
 evaluation_stride_samples: 200
 lags: [[1.0, 2.0], [1.0, 4.0], [1.0, 6.0]]             # (h, lag) seconds
 features:
+  components: [gaussian, energy, lag]  # active score groups (52 + 39 + 39 = 130 channels; no validity masks)
   descriptor_samples: 200
   hop_samples: 100
   sequence_length: 32
@@ -37,5 +38,6 @@ train:
   batch_size: 128
   lr: 0.0003
   weight_decay: 0.0001
-  feature_dropout: 0.1      # drop a variable's 7 MMD/Energy score channels together (never lag or masks)
+  feature_dropout: 0.1      # drop each variable's active adjacent Gaussian/Energy channels together (no clock masks)
+  drop_lag_in_feature_dropout: false  # keep 39 lag discrepancy channels intact by default (protects slow-drift PI faults)
   gradient_clip: 1.0

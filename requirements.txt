@@ -1,8 +1,11 @@
+lightgbm
+matplotlib
 numpy
 pandas
-scipy
-matplotlib
+pytest
 PyYAML
+ruptures
 scikit-learn
+scipy
 torch
 tqdm

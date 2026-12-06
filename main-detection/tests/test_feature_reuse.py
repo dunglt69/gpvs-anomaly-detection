@@ -75,7 +75,8 @@ def test_integral_mmd_matches_direct_kernel_means():
     x = np.array([[0., 1.], [2., 3.], [4., 2.], [1., 5.]])
     for kernel in (F.gaussian_kernel(x, 2., [.5, 1., 2.]), F.energy_kernel(x)):
         bounds = (*[np.array([i]) for i in (0, 2, 2, 4)], np.array([True]))
-        score = F._integral_scores(F._kernel_integral(kernel), bounds)[0]
+        integral, tol = F._kernel_integral(kernel)
+        score = F._integral_scores(integral, bounds, tol)[0]
         expected = kernel[:2, :2].mean() + kernel[2:, 2:].mean() - 2 * kernel[:2, 2:].mean()
         assert score == pytest.approx(max(expected, 0.), abs=1e-14)
 
@@ -120,13 +121,16 @@ def test_meld_rejects_invalid_csv(tmp_path, kind):
         F.read_recording(path, cfg)
 
 
-def test_hoque_validation_preserves_windows_across_existing_gap():
+def test_hoque_gap_segmentation_drops_bridging_window():
     times = np.arange(1000) / 10000.
     times[500:] += .2
     values = np.random.default_rng(7).normal(size=(1000, 13)).astype(np.float32)
     x, starts, _ = H.waveform_windows(times, values)
-    assert np.array_equal(starts, np.arange(0, 1000, H.WIN))
-    assert np.array_equal(x, values.reshape(-1, H.WIN, 13).transpose(0, 2, 1))
+    # Window starting at 400 spans samples [400, 599], bridging the 0.2 s gap at sample 500 -> dropped!
+    assert np.array_equal(starts, np.array([0, 200, 600, 800]))
+    assert x.shape == (4, 13, H.WIN)
+    for k, s in enumerate(starts):
+        assert np.array_equal(x[k], values[s:s + H.WIN].T)
 
 
 def test_hoque_rejects_bad_input_without_filtering():

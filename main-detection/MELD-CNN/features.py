@@ -1,16 +1,17 @@
-"""MELD-CNN features: causal MMD/Energy of 20 ms descriptors + lagged-reference MMD -> [140, 32] sequences.
+"""MELD-CNN features: causal MMD/Energy of 20 ms descriptors + lagged-reference MMD -> [130, 32] sequences.
 
 Pipeline (all causal: a value at endpoint e uses samples before e only)
-1. Descriptors on 200-sample windows, hop 100, from the configured warm-up time (0 s):
+1. Descriptors on 200-sample windows, hop 100, from the configured warm-up time (0.025 s):
    level channels (Ipv Vpv Vdc Iabc If Vabc Vf) -> (mean, std); phases (ia..vc) -> (RMS, mean).
 2. Source F0 bank (from 3 s on): median/MAD scaling, kernel bandwidths, maxima of every score.
 3. Context h compares descriptor windows in [e-2h, e-h) and [e-h, e):
-   Gaussian MMD (h = .2 .5 1 2 s) 13x4 = 52, Energy distance (h = .04 .08 .16 s) 13x3 = 39, 7 validity masks.
-4. Lag channels: Gaussian MMD of [e-h, e) vs [e-lag-h, e-lag), (h, lag) = (1,2) (1,4) (1,6) s: 39 scores + 3 masks.
+   Gaussian MMD (h = .2 .5 1 2 s) 13x4 = 52, Energy distance (h = .04 .08 .16 s) 13x3 = 39.
+4. Lag channels: Gaussian MMD of [e-h, e) vs [e-lag-h, e-lag), (h, lag) = (1,2) (1,4) (1,6) s: 39 scores.
    The older window never reaches before start_seconds.
 5. log1p(MMD / source-F0 max), z-score on source train (std floor, clip), invalid -> 0.
+   Internal validity masks are used only for masking/zero-filling and are NOT fed to the CNN.
 6. 32 consecutive endpoints (10 ms apart) end at each evaluation window's right edge; all 32 must exist.
-Channel order: [91 scores | 39 lag | 7 masks | 3 lag masks].
+Default channel order: [52 Gaussian | 39 Energy | 39 Lag] (130 channels; configurable component subset).
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,54 @@ import pandas as pd
 
 VARIABLES = ['Ipv', 'Vpv', 'Vdc', 'ia', 'ib', 'ic', 'va', 'vb', 'vc', 'Iabc', 'If', 'Vabc', 'Vf']
 LEVEL_CHANNELS = {'Ipv', 'Vpv', 'Vdc', 'Iabc', 'If', 'Vabc', 'Vf'}
+COMPONENTS = ('gaussian', 'energy', 'lag')
 N_LAG = 3
+
+
+def selected_components(cfg):
+    """Canonical non-empty subset of ('gaussian', 'energy', 'lag') selected in cfg."""
+    raw = cfg.get('features', {}).get('components', COMPONENTS)
+    if isinstance(raw, str):
+        raw = [raw]
+    requested = list(raw)
+    invalid = [name for name in requested if name not in COMPONENTS]
+    if invalid:
+        raise ValueError(f'unknown feature components: {invalid}; choose from {list(COMPONENTS)}')
+    chosen = tuple(name for name in COMPONENTS if name in requested)
+    if not chosen:
+        raise ValueError(f'at least one feature component is required from {list(COMPONENTS)}')
+    return chosen
+
+
+def channel_group_sizes(cfg):
+    """Number of scales per sensor variable for each active feature component."""
+    opts = cfg['features']
+    sizes = {
+        'gaussian': len(opts['gaussian_contexts_seconds']),
+        'energy': len(opts['energy_contexts_seconds']),
+        'lag': len(cfg['lags']),
+    }
+    return tuple(sizes[name] for name in selected_components(cfg))
+
+
+def dropout_layout(cfg, drop_lag=False):
+    """Return (drop_group_sizes, trailing_channels) for variable-level feature_dropout.
+
+    By default (drop_lag=False), active adjacent groups ('gaussian', 'energy') are
+    dropped together per sensor while lagged discrepancy channels remain intact,
+    protecting slow-drift PI faults once the 10 clock masks are removed. Set
+    drop_lag=True to drop across all active groups including 'lag'.
+    """
+    opts = cfg['features']
+    sizes = {
+        'gaussian': len(opts['gaussian_contexts_seconds']),
+        'energy': len(opts['energy_contexts_seconds']),
+        'lag': len(cfg['lags']),
+    }
+    comps = selected_components(cfg)
+    drop_sizes = tuple(sizes[c] for c in comps if drop_lag or c != 'lag')
+    keep_sizes = tuple(sizes[c] for c in comps if not drop_lag and c == 'lag')
+    return drop_sizes, len(VARIABLES) * sum(keep_sizes)
 
 
 @dataclass
@@ -96,10 +144,9 @@ def descriptors(rec, cfg, minimum_time=None):
     width, hop = opts['descriptor_samples'], opts['hop_samples']
     starts = np.arange(0, len(rec.times) - width + 1, hop, dtype=np.int64)
     keep = rec.segments[starts] == rec.segments[starts + width - 1]
-    if minimum_time is None:
-        keep &= rec.times[starts] - rec.times[0] >= cfg['warmup_seconds']
-    else:
-        keep &= rec.times[starts] >= minimum_time
+    elapsed = rec.times - rec.times[0]
+    min_time = cfg['warmup_seconds'] if minimum_time is None else minimum_time
+    keep &= elapsed[starts] >= min_time
     starts = starts[keep]
     if not len(starts):
         raise ValueError(f'{rec.name}: no complete descriptor windows')
@@ -132,30 +179,17 @@ def _lag_bounds(ends, width, h, lag):
     return a, b, c, d, (ends - lag - h >= starts[0]) & (b - a >= 2) & (d - c >= 2)
 
 
-def _kernel_scores(kernel, bounds):
-    """Exact V-statistic MMD^2 between descriptor index ranges [a,b) and [c,d)."""
-    a, b, c, d, valid = bounds
-    out = np.zeros(len(valid))
-    a, b, c, d = [x[valid] for x in (a, b, c, d)]
-    integral = np.pad(kernel.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
-
-    def rect(a, b, c, d):
-        return integral[b, d] - integral[a, d] - integral[b, c] + integral[a, c]
-    nl, nr = b - a, d - c
-    score = rect(a, b, a, b) / nl ** 2 + rect(c, d, c, d) / nr ** 2 - 2 * rect(a, b, c, d) / (nl * nr)
-    out[valid] = np.maximum(score, 0)
-    return out
-
-
 def _kernel_integral(kernel):
-    """Build one prefix-sum table for all contexts using this kernel."""
+    """Build one 2D prefix-sum table and non-PSD tolerance for all contexts using this kernel."""
     if not np.isfinite(kernel).all():
         raise ValueError('non-finite kernel matrix')
-    return np.pad(kernel.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    max_abs = float(np.max(np.abs(kernel))) if kernel.size else 0.0
+    tolerance = 1e-8 * max(1.0, max_abs)
+    return np.pad(kernel.cumsum(0).cumsum(1), ((1, 0), (1, 0))), tolerance
 
 
-def _integral_scores(integral, bounds):
-    """Same V-statistic and clipping as _kernel_scores, with a shared table."""
+def _integral_scores(integral, bounds, tolerance=1e-8):
+    """Exact V-statistic MMD^2 between descriptor index ranges [a,b) and [c,d)."""
     a, b, c, d, valid = bounds
     out = np.zeros(len(valid))
     if not valid.any():
@@ -165,27 +199,36 @@ def _integral_scores(integral, bounds):
     def rect(a, b, c, d):
         return integral[b, d] - integral[a, d] - integral[b, c] + integral[a, c]
     nl, nr = b - a, d - c
-    score = rect(a, b, a, b) / nl ** 2 + rect(c, d, c, d) / nr ** 2 - 2 * rect(a, b, c, d) / (nl * nr)
-    if not np.isfinite(score).all():
-        raise ValueError('non-finite MMD score')
-    out[valid] = np.maximum(score, 0)
+    score = rect(a, b, a, b) / nl ** 2 + rect(c, d, c, d) / nr ** 2 - 2.0 * rect(a, b, c, d) / (nl * nr)
+    if not np.isfinite(score).all() or np.any(score < -tolerance):
+        raise ValueError(f'invalid MMD^2 score (min={float(np.min(score)):.3e}, tol={tolerance:.3e})')
+    out[valid] = np.maximum(score, 0.0)
     return out
 
 
-def _all_profiles(rec, ends, desc, seg, bank, cfg):
-    """Reuse distances, kernels and prefix sums for base and lag features.
+def _kernel_scores(kernel, bounds):
+    """Exact V-statistic MMD^2 between descriptor index ranges [a,b) and [c,d)."""
+    integral, tolerance = _kernel_integral(kernel)
+    return _integral_scores(integral, bounds, tolerance)
 
-    Keep the legacy bounds, channel order and timestamp coordinates. Calibration
-    intentionally continues through raw_profiles/lag_raw on its original grid.
-    """
+
+def _all_profiles(rec, ends, desc, seg, bank, cfg, start_seconds=None):
+    """Single-pass base (Gaussian + Energy) and lagged MMD^2 profiles in unified elapsed coordinates."""
     opts = cfg['features']
     fs, width = cfg['sample_rate_hz'], opts['descriptor_samples']
     contexts = opts['gaussian_contexts_seconds'] + opts['energy_contexts_seconds']
-    first_allowed = int(np.searchsorted(rec.times, cfg['start_seconds']))
-    raw = np.zeros((len(ends), 91))
-    masks = np.zeros((len(ends), 7), dtype=bool)
-    lraw = np.zeros((len(ends), 13 * N_LAG))
-    lmask = np.zeros((len(ends), N_LAG), dtype=bool)
+    n_gauss = len(opts['gaussian_contexts_seconds'])
+    n_energy = len(opts['energy_contexts_seconds'])
+    n_lag = len(cfg['lags'])
+    n_vars = len(VARIABLES)
+    if start_seconds is None:
+        start_seconds = cfg['start_seconds']
+    elapsed = rec.times - rec.times[0]
+    first_allowed = int(np.searchsorted(elapsed, start_seconds))
+    raw = np.zeros((len(ends), n_vars * (n_gauss + n_energy)))
+    masks = np.zeros((len(ends), n_gauss + n_energy), dtype=bool)
+    lraw = np.zeros((len(ends), n_vars * n_lag))
+    lmask = np.zeros((len(ends), n_lag), dtype=bool)
     center, scale, bands = (np.asarray(bank[k]) for k in ('center', 'scale', 'bandwidth'))
     for segment in np.unique(seg):
         sel = np.flatnonzero(seg == segment)
@@ -198,91 +241,109 @@ def _all_profiles(rec, ends, desc, seg, bank, cfg):
             a, b, c, d, valid = _lag_bounds(e, width, h_n, lag_n)
             lag_bounds.append((a, b, c, d, valid & (e - lag_n - h_n >= first_allowed)))
         lmask[sel] = np.column_stack([bd[-1] for bd in lag_bounds])
-        for j in range(13):
+        for j in range(n_vars):
             x = (desc[sel, j] - center[j]) / scale[j]
             distances = squared_distances(x)
-            g_int = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
-            for k in range(4):
-                raw[sel, j * 4 + k] = _integral_scores(g_int, bounds[k])
+            g_int, g_tol = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
+            for k in range(n_gauss):
+                raw[sel, j * n_gauss + k] = _integral_scores(g_int, bounds[k], g_tol)
             for k, bd in enumerate(lag_bounds):
-                lraw[sel, j * N_LAG + k] = _integral_scores(g_int, bd)
-            e_int = _kernel_integral(energy_kernel(x, distances))
-            for k in range(3):
-                raw[sel, 52 + j * 3 + k] = _integral_scores(e_int, bounds[4 + k])
+                lraw[sel, j * n_lag + k] = _integral_scores(g_int, bd, g_tol)
+            e_int, e_tol = _kernel_integral(energy_kernel(x, distances))
+            for k in range(n_energy):
+                raw[sel, n_vars * n_gauss + j * n_energy + k] = _integral_scores(
+                    e_int, bounds[n_gauss + k], e_tol
+                )
     return raw, masks, lraw, lmask
 
 
 def raw_profiles(ends, desc, seg, bank, cfg):
-    """52 Gaussian + 39 Energy MMD values and 4+3 shared validity masks."""
+    """Gaussian + Energy MMD values and shared validity masks."""
     opts = cfg['features']
     contexts = opts['gaussian_contexts_seconds'] + opts['energy_contexts_seconds']
-    raw = np.zeros((len(ends), 91))
-    masks = np.zeros((len(ends), 7), dtype=bool)
+    n_gauss = len(opts['gaussian_contexts_seconds'])
+    n_energy = len(opts['energy_contexts_seconds'])
+    n_vars = len(VARIABLES)
+    raw = np.zeros((len(ends), n_vars * (n_gauss + n_energy)))
+    masks = np.zeros((len(ends), n_gauss + n_energy), dtype=bool)
     center, scale, bands = (np.asarray(bank[k]) for k in ('center', 'scale', 'bandwidth'))
     for segment in np.unique(seg):
         sel = np.flatnonzero(seg == segment)
         bounds = [_bounds(ends[sel], opts['descriptor_samples'], int(round(h * cfg['sample_rate_hz'])))
                   for h in contexts]
         masks[sel] = np.column_stack([b[-1] for b in bounds])
-        for j in range(13):
+        for j in range(n_vars):
             x = (desc[sel, j] - center[j]) / scale[j]
-            gaussian, energy = gaussian_kernel(x, bands[j], opts['bandwidth_factors']), energy_kernel(x)
-            for k in range(4):
-                raw[sel, j * 4 + k] = _kernel_scores(gaussian, bounds[k])
-            for k in range(3):
-                raw[sel, 52 + j * 3 + k] = _kernel_scores(energy, bounds[4 + k])
+            distances = squared_distances(x)
+            g_int, g_tol = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
+            for k in range(n_gauss):
+                raw[sel, j * n_gauss + k] = _integral_scores(g_int, bounds[k], g_tol)
+            e_int, e_tol = _kernel_integral(energy_kernel(x, distances))
+            for k in range(n_energy):
+                raw[sel, n_vars * n_gauss + j * n_energy + k] = _integral_scores(
+                    e_int, bounds[n_gauss + k], e_tol
+                )
     return raw, masks
 
 
 def lag_raw(rec, bank, cfg, start_seconds):
-    """Lagged MMD [n, 39] (column j*3+k) and validity [n, 3]; the older window starts >= start_seconds."""
+    """Lagged MMD [n, 13*n_lag] (column j*n_lag+k) and validity [n, n_lag]; older window starts >= start_seconds."""
     ends, desc, seg = descriptors(rec, cfg)
     fs, width = cfg['sample_rate_hz'], cfg['features']['descriptor_samples']
-    first_allowed = int(np.searchsorted(rec.times, start_seconds))
+    n_lag = len(cfg['lags'])
+    n_vars = len(VARIABLES)
+    elapsed = rec.times - rec.times[0]
+    first_allowed = int(np.searchsorted(elapsed, start_seconds))
     center, scale, bands = (np.asarray(bank[k]) for k in ('center', 'scale', 'bandwidth'))
-    raw = np.zeros((len(ends), 13 * N_LAG))
-    masks = np.zeros((len(ends), N_LAG), dtype=bool)
+    raw = np.zeros((len(ends), n_vars * n_lag))
+    masks = np.zeros((len(ends), n_lag), dtype=bool)
     for segment in np.unique(seg):
         sel = np.flatnonzero(seg == segment)
         e = ends[sel]
         bounds = []
         for h, lag in cfg['lags']:
-            h, lag = int(round(h * fs)), int(round(lag * fs))
-            a, b, c, d, valid = _lag_bounds(e, width, h, lag)
-            bounds.append((a, b, c, d, valid & (e - lag - h >= first_allowed)))
+            h_n, lag_n = int(round(h * fs)), int(round(lag * fs))
+            a, b, c, d, valid = _lag_bounds(e, width, h_n, lag_n)
+            bounds.append((a, b, c, d, valid & (e - lag_n - h_n >= first_allowed)))
         masks[sel] = np.column_stack([bd[-1] for bd in bounds])
-        for j in range(13):
-            kernel = gaussian_kernel((desc[sel, j] - center[j]) / scale[j], bands[j],
-                                     cfg['features']['bandwidth_factors'])
+        for j in range(n_vars):
+            g_int, g_tol = _kernel_integral(
+                gaussian_kernel((desc[sel, j] - center[j]) / scale[j], bands[j],
+                                cfg['features']['bandwidth_factors'])
+            )
             for k, bd in enumerate(bounds):
-                raw[sel, j * N_LAG + k] = _kernel_scores(kernel, bd)
+                raw[sel, j * n_lag + k] = _integral_scores(g_int, bd, g_tol)
     return ends, raw, masks, seg
 
 
-def expanded_masks(masks):
-    """[..., 7] -> [..., 91]: context validity shared by all 13 variables."""
-    return np.concatenate([np.tile(masks[..., :4], (1, 13)), np.tile(masks[..., 4:], (1, 13))], axis=-1)
+def expanded_masks(masks, n_gauss=4):
+    """[..., n_gauss + n_energy] -> [..., 13*(n_gauss + n_energy)]: context validity shared by all 13 variables."""
+    n_vars = len(VARIABLES)
+    return np.concatenate([np.tile(masks[..., :n_gauss], (1, n_vars)),
+                           np.tile(masks[..., n_gauss:], (1, n_vars))], axis=-1)
 
 
 # ----------------------------------------------------------------------------- source-only calibration
 def fit_bank(reference, cfg):
-    """Scales, bandwidths and score maxima from the SOURCE F0 recording, t >= startup_seconds."""
+    """Scales, bandwidths and score maxima from the SOURCE F0 recording, elapsed >= startup_seconds."""
     opts, t0 = cfg['features'], cfg['startup_seconds']
+    n_gauss = len(opts['gaussian_contexts_seconds'])
     ends, desc, seg = descriptors(reference, cfg, t0)
     center = np.median(desc, axis=0)
-    amplitude = np.median(np.abs(reference.values[reference.times >= t0]), axis=0)
+    elapsed = reference.times - reference.times[0]
+    amplitude = np.median(np.abs(reference.values[elapsed >= t0]), axis=0)
     floor = np.maximum(opts['relative_floor'] * amplitude,
                        [opts['voltage_floor'] if c in ('Vpv', 'Vdc', 'Vabc') else opts['absolute_floor']
                         for c in VARIABLES])
     scale = np.maximum(1.4826 * np.median(np.abs(desc - center), axis=0), floor[:, None])
     bands = [bandwidth((desc[:, j] - center[j]) / scale[j], opts['max_reference_points'], opts['bandwidth_floor'])
-             for j in range(13)]
+             for j in range(len(VARIABLES))]
     bank = dict(reference=reference.name, center=center.tolist(), scale=scale.tolist(), bandwidth=bands)
     raw, masks = raw_profiles(ends, desc, seg, bank, cfg)
-    valid = expanded_masks(masks)
-    bank['maxima'] = np.maximum([raw[valid[:, j], j].max() for j in range(91)], opts['mmd_floor']).tolist()
+    valid = expanded_masks(masks, n_gauss)
+    bank['maxima'] = np.maximum([raw[valid[:, j], j].max() for j in range(raw.shape[1])], opts['mmd_floor']).tolist()
     _, lraw, lmask, _ = lag_raw(reference, bank, cfg, t0)  # calibrate the lag channels after start-up too
-    lvalid = np.tile(lmask, (1, 13))
+    lvalid = np.tile(lmask, (1, len(VARIABLES)))
     bank['lag_maxima'] = np.maximum([lraw[lvalid[:, c], c].max() for c in range(lraw.shape[1])],
                                     opts['mmd_floor']).tolist()
     return bank
@@ -290,12 +351,13 @@ def fit_bank(reference, cfg):
 
 # ----------------------------------------------------------------------------- windows and sequences
 def window_metadata(rec, cfg, onset=None):
-    """Evaluation windows (200 samples, stride 200) with centre >= start_seconds.
+    """Evaluation windows (200 samples, stride 200) with elapsed centre >= start_seconds.
     label = 1 from the onset on (None = all normal); near_onset marks |centre - onset| < guard."""
     width = cfg['evaluation_window_samples']
     starts = np.arange(0, len(rec.times) - width + 1, cfg['evaluation_stride_samples'], dtype=np.int64)
     centers, right = starts + width // 2, starts + width - 1
-    keep = (rec.times[centers] >= cfg['start_seconds']) & (rec.segments[starts] == rec.segments[right])
+    elapsed = rec.times - rec.times[0]
+    keep = (elapsed[centers] >= cfg['start_seconds']) & (rec.segments[starts] == rec.segments[right])
     t = rec.times[centers[keep]]
     label = np.zeros(len(t), dtype=np.int64) if onset is None else (t >= onset).astype(np.int64)
     near = np.zeros(len(t), dtype=bool) if onset is None else np.abs(t - onset) < cfg['onset_guard_seconds']
@@ -313,9 +375,9 @@ def _grid(ends, segments, endpoints, length):
 
 
 def raw_sequences(rec, bank, cfg, onset=None):
-    """Unscaled base [N,98,T] and lag [N,42,T] sequences plus window metadata."""
+    """Unscaled base [N,91+7,T] and lag [N,39+3,T] sequences (carrying internal masks) plus window metadata."""
     ends, desc, seg = descriptors(rec, cfg)
-    raw, masks, lraw, lmask = _all_profiles(rec, ends, desc, seg, bank, cfg)
+    raw, masks, lraw, lmask = _all_profiles(rec, ends, desc, seg, bank, cfg, cfg['start_seconds'])
     base = np.concatenate([np.log1p(raw / np.asarray(bank['maxima'])), masks], 1).astype(np.float32)
     lag = np.concatenate([np.log1p(lraw / np.asarray(bank['lag_maxima'])), lmask], 1).astype(np.float32)
     meta = window_metadata(rec, cfg, onset)
@@ -325,24 +387,41 @@ def raw_sequences(rec, bank, cfg, onset=None):
 
 
 def _masked_moments(x, valid):
+    """Masked mean and population std over axes (0, 2), returning (0, 1) where count == 0."""
     count = valid.sum((0, 2))
-    mean = (x * valid).sum((0, 2), dtype=np.float64) / count
-    var = (((x.astype(np.float64) - mean[None, :, None]) ** 2) * valid).sum((0, 2)) / count
+    has_valid = count > 0
+    safe_count = np.where(has_valid, count, 1)
+    mean = np.where(has_valid, (x * valid).sum((0, 2), dtype=np.float64) / safe_count, 0.0)
+    var = np.where(
+        has_valid,
+        (((x.astype(np.float64) - mean[None, :, None]) ** 2) * valid).sum((0, 2)) / safe_count,
+        1.0,
+    )
     return mean, np.sqrt(var)
 
 
-def _base_valid(base):
-    return expanded_masks(base[:, 91:].transpose(0, 2, 1)).transpose(0, 2, 1) > 0
+def _base_valid(base, n_gauss=4, n_energy=3):
+    n_scores = len(VARIABLES) * (n_gauss + n_energy)
+    return expanded_masks(base[:, n_scores:].transpose(0, 2, 1), n_gauss).transpose(0, 2, 1) > 0
 
 
-def _lag_valid(lag):
-    return np.tile(lag[:, 13 * N_LAG:] > 0, (1, 13, 1))
+def _lag_valid(lag, n_lag=N_LAG):
+    n_scores = len(VARIABLES) * n_lag
+    return np.tile(lag[:, n_scores:] > 0, (1, len(VARIABLES), 1))
 
 
-def fit_scaler(base, lag):
+def fit_scaler(base, lag, cfg=None):
     """Source-train mean/std of every score, valid entries only."""
-    bm, bs = _masked_moments(base[:, :91], _base_valid(base))
-    lm, ls = _masked_moments(lag[:, :13 * N_LAG], _lag_valid(lag))
+    if cfg is not None:
+        n_gauss = len(cfg['features']['gaussian_contexts_seconds'])
+        n_energy = len(cfg['features']['energy_contexts_seconds'])
+        n_lag = len(cfg['lags'])
+    else:
+        n_gauss, n_energy, n_lag = 4, 3, N_LAG
+    n_base = len(VARIABLES) * (n_gauss + n_energy)
+    n_lag_scores = len(VARIABLES) * n_lag
+    bm, bs = _masked_moments(base[:, :n_base], _base_valid(base, n_gauss, n_energy))
+    lm, ls = _masked_moments(lag[:, :n_lag_scores], _lag_valid(lag, n_lag))
     return dict(base_mean=bm.tolist(), base_std=bs.tolist(), lag_mean=lm.tolist(), lag_std=ls.tolist())
 
 
@@ -353,7 +432,25 @@ def _z(x, mean, std, valid, cfg):
 
 
 def assemble(base, lag, scaler, cfg):
-    """Scaled [N,140,T]: [91 scores | 39 lag | 7 masks | 3 lag masks]."""
-    b = _z(base[:, :91], scaler['base_mean'], np.asarray(scaler['base_std']), _base_valid(base), cfg)
-    lg = _z(lag[:, :13 * N_LAG], scaler['lag_mean'], np.asarray(scaler['lag_std']), _lag_valid(lag), cfg)
-    return np.concatenate([b, lg, base[:, 91:], lag[:, 13 * N_LAG:]], 1).astype(np.float32)
+    """Scaled score tensor [N, C, T] for active components in ('gaussian', 'energy', 'lag') (130ch default, no masks)."""
+    opts = cfg['features']
+    n_gauss = len(opts['gaussian_contexts_seconds'])
+    n_energy = len(opts['energy_contexts_seconds'])
+    n_lag = len(cfg['lags'])
+    n_vars = len(VARIABLES)
+    n_gauss_ch = n_vars * n_gauss
+    n_base_ch = n_vars * (n_gauss + n_energy)
+    n_lag_ch = n_vars * n_lag
+    b = _z(base[:, :n_base_ch], scaler['base_mean'], np.asarray(scaler['base_std']),
+           _base_valid(base, n_gauss, n_energy), cfg)
+    lg = _z(lag[:, :n_lag_ch], scaler['lag_mean'], np.asarray(scaler['lag_std']),
+            _lag_valid(lag, n_lag), cfg)
+    active = selected_components(cfg)
+    parts = []
+    if 'gaussian' in active:
+        parts.append(b[:, :n_gauss_ch])
+    if 'energy' in active:
+        parts.append(b[:, n_gauss_ch:n_base_ch])
+    if 'lag' in active:
+        parts.append(lg)
+    return np.concatenate(parts, 1).astype(np.float32)

@@ -116,7 +116,7 @@ def test_meld_trains_without_a_scenario_file(tmp_path, monkeypatch, recordings):
     cfg['train'].update(device='cpu', epochs=1, batch_size=4)
     monkeypatch.setattr(meld, 'load_config', lambda: deepcopy(cfg))
     rng = np.random.default_rng(5)
-    x = rng.normal(size=(8, 140, 32)).astype(np.float32)
+    x = rng.normal(size=(8, 130, 32)).astype(np.float32)
     meta = pd.DataFrame({'label': [0, 1] * 4})
 
     def prepared(settings, source):
@@ -148,7 +148,7 @@ def test_meld_trains_without_a_scenario_file(tmp_path, monkeypatch, recordings):
 
     monkeypatch.setattr(meld_scenarios.F, 'raw_sequences', sequences)
     monkeypatch.setattr(meld_scenarios.F, 'assemble',
-                        lambda base, lag, scaler, settings: np.zeros((len(base), 140, 32), dtype=np.float32))
+                        lambda base, lag, scaler, settings: np.zeros((len(base), 130, 32), dtype=np.float32))
     monkeypatch.setattr(sys, 'argv', ['scenarios.py', '--output-dir', str(output),
                                      '--data-dir', str(raw), '--scenario-file', str(scenario_file)])
     meld_scenarios.main()
@@ -199,18 +199,24 @@ def test_comparison_can_read_new_and_existing_output_layouts(tmp_path):
 
 def test_optional_runner_uses_prepared_scenarios_and_separate_model_folders(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.delenv('CUDA_VISIBLE_DEVICES', raising=False)
     monkeypatch.setattr(retrain, 'run_script', lambda script, args, output, name, env:
                         calls.append((script, args, output, name, env)))
     monkeypatch.setattr(make_scenarios, 'main', unexpected)
     compared = []
     monkeypatch.setattr(retrain, 'write_comparison', compared.append)
     scenario_file = tmp_path / 'prepared-scenarios.csv'
-    retrain.run(tmp_path, scenario_file, tmp_path / 'data', tmp_path / 'onsets')
+    retrain.run(tmp_path, scenario_file, tmp_path / 'data', tmp_path / 'onsets', device='cuda')
     assert len(calls) == 6
     assert {output.name for _, _, output, _, _ in calls} == {'MELD-CNN', 'Hoque-Delta', 'Hoque-Raw'}
+    # Sequential GPU execution preserves deterministic launch order: MELD -> Hoque-Delta -> Hoque-Raw.
+    assert [name for _, _, _, name, _ in calls] == [
+        'meld_train', 'meld_test', 'hoque_delta_train', 'hoque_delta_test', 'hoque_raw_train', 'hoque_raw_test',
+    ]
     for script, args, output, name, env in calls:
         assert args[args.index('--output-dir') + 1] == output
-        assert env['CUDA_VISIBLE_DEVICES'] == '0'
+        assert args[args.index('--device') + 1] == 'cuda'
+        assert 'CUDA_VISIBLE_DEVICES' not in env
         if '--scenario-file' in args:
             assert args[args.index('--scenario-file') + 1] == scenario_file
     assert sum('--evaluate-only' in args for _, args, _, _, _ in calls) == 2

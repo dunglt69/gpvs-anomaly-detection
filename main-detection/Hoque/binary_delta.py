@@ -25,6 +25,7 @@ ONSETS = HERE.parents[1] / 'outputs/mmd_onset/gpvs_13ch_no_warmup/onsets'
 SCENARIOS = RUN_DIR / 'scenarios' / 'scenarios.csv'
 OUT = RUN_DIR / 'Hoque-Delta'
 WARMUP, BASE_LEN, GUARD, COHORT_START = 0.0, 3.0, 0.5, 0.0
+SAMPLE_RATE_HZ = 10000
 RECORDINGS, SEEDS = [0, 1, 2, 3, 5, 6, 7], [0, 1, 2, 3, 4]
 DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
 
@@ -39,11 +40,23 @@ def resolve_device(requested=None):
     return 'cuda:0' if device == 'cuda' else device
 
 
-def _validate_recording(times, values, label='recording'):
-    """Reject malformed input without filtering samples or changing the cohort."""
+def _validate_and_segment(times, values, sample_rate_hz=None, label='recording'):
+    """Validate finite data and strictly increasing timestamps, returning gap-free segment IDs."""
+    times = np.asarray(times, dtype=np.float64)
+    values = np.asarray(values)
+    dt = np.diff(times)
     if (len(times) < 2 or not np.isfinite(times).all() or not np.isfinite(values).all()
-            or (np.diff(times) <= 0).any()):
+            or (dt <= 0).any()):
         raise ValueError(f'{label}: require finite data and strictly increasing timestamps')
+    median_dt = float(np.median(dt))
+    if sample_rate_hz is not None:
+        period = 1.0 / sample_rate_hz
+        if abs(median_dt / period - 1.0) > 0.01:
+            raise ValueError(f'{label}: require {sample_rate_hz} Hz timestamps (median dt={median_dt:.6g})')
+    else:
+        period = median_dt
+    segments = np.r_[0, np.cumsum(dt > 2.0 * period)].astype(np.int64)
+    return times, values, segments
 
 
 def read_onsets(folder):
@@ -66,28 +79,35 @@ def read_scenarios(path):
 
 
 def read(name, raw_dir=RAW):
-    d = pd.read_csv(raw_dir / f'{name}.csv')
-    times, values = d.Time.to_numpy(), d[SIGNALS].to_numpy(np.float32)
-    _validate_recording(times, values, name)
+    path = Path(raw_dir) / f'{name}.csv'
+    d = pd.read_csv(path)
+    times = d.Time.to_numpy(dtype=np.float64)
+    values = d[SIGNALS].to_numpy(dtype=np.float32)
+    _validate_and_segment(times, values, label=str(path))
     return times, values
 
 
 def waveform_windows(times, values, crop_start=0.0, *, crop_end=None):
-    """Return raw non-overlapping windows and their positions relative to the crop."""
-    _validate_recording(times, values)
+    """Return raw non-overlapping gap-free windows and their positions relative to the crop."""
+    times, values, segments = _validate_and_segment(times, values)
     keep = times >= crop_start
     if crop_end is not None:
         keep &= times < crop_end
     if not keep.any():
         raise ValueError(f'empty crop for start={crop_start}, end={crop_end}')
-    if np.count_nonzero(keep) < WIN:
-        raise ValueError(f'crop has no complete {WIN}-sample window')
-    t, v = times[keep] - times[keep][0], values[keep]
-    starts = np.arange(0, len(t) - WIN + 1, WIN)
+    t = times[keep] - times[keep][0]
+    v = values[keep]
+    seg = segments[keep] - segments[keep][0]
+    starts = np.arange(0, len(t) - WIN + 1, WIN, dtype=np.int64)
+    if not len(starts):
+        return (np.zeros((0, values.shape[1], WIN), dtype=values.dtype),
+                np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64))
+    right = starts + WIN - 1
     center = t[starts + WIN // 2]
-    sel = center >= COHORT_START
+    sel = (center >= COHORT_START) & (seg[starts] == seg[right])
     starts, center = starts[sel], center[sel]
-    x = v[starts[:, None] + np.arange(WIN)].transpose(0, 2, 1)       # [n, 13, 200]
+    x = (v[starts[:, None] + np.arange(WIN)].transpose(0, 2, 1)
+         if len(starts) else np.zeros((0, values.shape[1], WIN), dtype=values.dtype))
     return x, starts, center
 
 
@@ -103,26 +123,33 @@ def windows(times, values, crop_start=0.0, onset=None, *, crop_end=None,
     x, starts, center = waveform_windows(times, values, crop_start, crop_end=crop_end)
     if input_kind == 'delta':
         base_rows = reference_rows(center)
-        if not base_rows.any():
-            raise ValueError('Delta crop has no reference windows')
-        x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
-    label = np.zeros(len(center), dtype=int) if onset is None else (center >= onset).astype(int)
+        if base_rows.any():
+            x = x - x[base_rows].mean(axis=(0, 2), keepdims=True)
+            decided = center >= WARMUP + BASE_LEN
+        else:
+            decided = np.zeros(len(center), dtype=bool)
+    else:
+        start = COHORT_START if raw_from_start else WARMUP + BASE_LEN
+        decided = center >= start
+    label = np.zeros(len(center), dtype=np.int64) if onset is None else (center >= onset).astype(np.int64)
     near = np.zeros(len(center), dtype=bool) if onset is None else np.abs(center - onset) < GUARD
-    start = COHORT_START if input_kind == 'raw' and raw_from_start else WARMUP + BASE_LEN
     meta = pd.DataFrame(dict(right_sample_index=starts + WIN - 1, center_time=center, label=label, near_onset=near,
-                             decided=center >= start))
+                             decided=decided))
     return x.astype(np.float32), meta
 
 
 def metrics(y, p, prob):
-    from sklearn.metrics import roc_auc_score
+    from sklearn.metrics import average_precision_score, roc_auc_score
     tp, fp = int(((y == 1) & (p == 1)).sum()), int(((y == 0) & (p == 1)).sum())
     fn, tn = int(((y == 1) & (p == 0)).sum()), int(((y == 0) & (p == 0)).sum())
     f1, f1n = 2 * tp / max(2 * tp + fp + fn, 1), 2 * tn / max(2 * tn + fp + fn, 1)
+    both_classes = 0 < y.sum() < len(y)
     return dict(f1=f1, macro_f1=(f1 + f1n) / 2, recall=tp / max(tp + fn, 1),
                 precision=tp / max(tp + fp, 1), precision_normal=tn / max(tn + fn, 1),
                 false_alarm_rate=fp / max(fp + tn, 1),
-                auroc=float(roc_auc_score(y, prob)), tp=tp, fp=fp, fn=fn, tn=tn)
+                auroc=float(roc_auc_score(y, prob)) if both_classes else float('nan'),
+                auprc=float(average_precision_score(y, prob)) if both_classes else float('nan'),
+                tp=tp, fp=fp, fn=fn, tn=tn)
 
 
 def source_training_data(mode, onset, raw_dir=RAW, *, input_kind='delta', raw_from_start=False):
@@ -193,7 +220,7 @@ def score_scenarios(output, direction, pieces, models, options, raw_dir=RAW, dev
         x, meta = windows(*cache[row.recording], crop_start=row.crop_start, onset=onset,
                           crop_end=None if np.isnan(end) else end, **options)
         for seed, model, mu, sd in models:
-            prob = predict_proba(model, mu, sd, x, device)[:, 1]
+            prob = predict_proba(model, mu, sd, x, device)[:, 1] if len(x) else np.zeros(0, dtype=np.float32)
             frames[seed].append(meta.assign(
                 recording=row.recording, piece=row.piece, scenario=row.scenario,
                 p_fault=np.where(meta.decided, prob, np.nan),
@@ -210,8 +237,10 @@ def summarize(rows, output):
     frame = pd.DataFrame(rows)
     frame['precision'] = frame.tp / (frame.tp + frame.fp).clip(lower=1)
     frame['precision_normal'] = frame.tn / (frame.tn + frame.fn).clip(lower=1)
+    if 'auprc' not in frame.columns:
+        frame['auprc'] = float('nan')
     summary = frame.groupby('direction')[['f1', 'macro_f1', 'recall', 'precision', 'precision_normal',
-                                          'false_alarm_rate', 'auroc']].agg(['mean', 'std'])
+                                          'false_alarm_rate', 'auroc', 'auprc']].agg(['mean', 'std'])
     summary.columns = ['_'.join(c) for c in summary.columns]
     summary.round(4).to_csv(output / 'summary.csv')
     display_columns = {'f1_mean': 'F1 mean', 'macro_f1_mean': 'macro F1 mean',
