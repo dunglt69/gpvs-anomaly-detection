@@ -505,10 +505,11 @@ def _run_group2(family: str, rep: str, bundles: Dict[str, dict], seeds: Sequence
 def _run_group3(
     family: str, rep: str, bundles: Dict[str, dict], seeds: Sequence[int], device: torch.device,
     meld_group_sizes: Tuple[int, ...] = GROUP_SIZES_130,
+    epochs: int = 60,
 ) -> Tuple[str, List[pd.DataFrame], dict]:
     rep_tag = 'Standalone' if rep == 'standalone' else 'MELD'
     model_name = f'{rep_tag}_{family}'
-    epochs = 40 if rep == 'standalone' else 60
+    epochs = int(epochs)
     use_fd = rep == 'meld'
     frames, tr_s, tr_ep, inf_w, inf_r, vram, fm = [], [], [], [], [], [], []
     n_params = 0
@@ -837,6 +838,34 @@ def _summarize_events(ev: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def summarize_common_windows(
+    full_w: pd.DataFrame,
+    start_seconds_list: Sequence[float] = (0.36, 3.0),
+) -> pd.DataFrame:
+    """Score all baseline models strictly on shared decided windows at each common start cutoff."""
+    if full_w.empty:
+        return pd.DataFrame()
+    keys = ['direction', 'seed', 'piece', 'right_sample_index']
+    n_models = int(full_w['model'].nunique())
+    parts = []
+    for cutoff in start_seconds_list:
+        eligible = (
+            full_w['time_since_start'].ge(float(cutoff))
+            & full_w['decided'].astype(bool)
+            & full_w['p_fault'].notna()
+        )
+        counts = eligible.groupby([full_w[c] for c in keys], sort=False).transform('sum')
+        shared = full_w.loc[eligible & counts.eq(n_models)]
+        if shared.empty:
+            continue
+        early = shared.loc[shared['scenario'].isin(CMP.EARLY)].assign(scenario='early_le_2s')
+        pooled = pd.concat([shared, early], ignore_index=True) if not early.empty else shared
+        summary = CMP.summarize_windows(CMP.window_metrics(pooled)).round(4).reset_index()
+        summary.insert(0, 'common_start_s', float(cutoff))
+        parts.append(summary)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
+
 def run_baselines(
     cfg: dict,
     families: Sequence[str],
@@ -868,7 +897,9 @@ def run_baselines(
                 name, frames, eff = _run_group2(family, rep, bundles, seeds)
             elif family in ('1D-TCN', 'BiGRU', 'PatchTST'):
                 name, frames, eff = _run_group3(
-                    family, rep, bundles, seeds, device, meld_group_sizes=F.channel_group_sizes(cfg)
+                    family, rep, bundles, seeds, device,
+                    meld_group_sizes=F.channel_group_sizes(cfg),
+                    epochs=int(cfg['train']['epochs']),
                 )
             elif family == 'PCA':
                 name, frames, eff = _run_group4_pca(rep, bundles, seeds)
@@ -897,10 +928,13 @@ def run_baselines(
 
     full_w = pd.concat(all_frames, ignore_index=True)
     win_summary = CMP.summarize_windows(CMP.window_metrics(full_w)).round(4).reset_index()
+    common_win_summary = summarize_common_windows(full_w)
     ev_summary = _summarize_events(CMP.events(full_w)).round(4)
     eff_df = pd.DataFrame(eff_rows)
 
     win_summary.to_csv(output_dir / 'baselines_window_summary.csv', index=False)
+    if not common_win_summary.empty:
+        common_win_summary.to_csv(output_dir / 'baselines_common_window_summary.csv', index=False)
     ev_summary.to_csv(output_dir / 'baselines_event_summary.csv', index=False)
     eff_df.to_csv(output_dir / 'baselines_efficiency.csv', index=False)
     print(f'[baselines] Complete. Outputs saved under {output_dir}', flush=True)

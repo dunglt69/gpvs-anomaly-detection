@@ -98,7 +98,7 @@ def write_comparison(run_dir):
         '0,5 giây được loại khi huấn luyện và chấm điểm. Ngưỡng xác suất lỗi là 0,5. '
         'Số in đậm là kết quả tốt nhất theo hướng và chỉ số. FPR càng thấp càng tốt.\n\n'
         '## Từ cửa sổ đầu tiên có dự đoán\n\n'
-        'Hoque (Raw) bắt đầu sau cửa sổ 20 ms đầu tiên, MELD-CNN sau khoảng 0,34 giây '
+        'Hoque (Raw) bắt đầu sau cửa sổ 20 ms đầu tiên, MELD-CNN sau khoảng 0,36 giây '
         'trên lưới 20 ms khi có đủ 32 bước đặc trưng. Hoque (Delta) dự đoán ở cửa sổ '
         'đầu tiên sau 3 giây tham chiếu. '
         'Mỗi mô hình được huấn luyện và chấm trên các cửa sổ đáp ứng điều kiện của mình.\n\n'

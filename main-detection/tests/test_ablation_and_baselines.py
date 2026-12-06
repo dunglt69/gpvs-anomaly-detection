@@ -54,6 +54,7 @@ def test_ablation_variants_cover_all_9_canonical_arm_b_configs():
     for v in ABL.ABLATION_VARIANTS:
         vcfg = ABL.variant_config(base_cfg, v, Path('tmp_out') / v.name)
         assert F.selected_components(vcfg) == v.components
+        assert F.selected_score_kind(vcfg) == 'meld'
         n_ch = len(F.VARIABLES) * sum(F.channel_group_sizes(vcfg))
         assert n_ch == expected_channels[v.name]
         drop_sizes, trailing = F.dropout_layout(vcfg, drop_lag=v.drop_lag)
@@ -62,6 +63,14 @@ def test_ablation_variants_cover_all_9_canonical_arm_b_configs():
             assert drop_sizes == (4, 3) and trailing == 39
         elif v.name == 'G+E+L_sym_fd':
             assert drop_sizes == (4, 3, 3) and trailing == 0
+
+    ctrl_names = [v.name for v in ABL.CONTROL_VARIANTS]
+    assert ctrl_names == ['SimpleDiff', 'ZeroPattern']
+    for v in ABL.CONTROL_VARIANTS:
+        vcfg = ABL.variant_config(base_cfg, v, Path('tmp_out') / v.name)
+        assert F.selected_components(vcfg) == ('gaussian', 'energy', 'lag')
+        assert len(F.VARIABLES) * sum(F.channel_group_sizes(vcfg)) == 130
+        assert F.selected_score_kind(vcfg) == v.score_kind
 
 
 def test_ablation_event_summary_handles_original_and_early_scenarios():
@@ -113,14 +122,27 @@ def test_stage1_exact_split_gains_locate_synthetic_step():
     assert abs(t[k_rbf] - 7.0) <= 0.05 and g_rbf > 0
 
 
-def test_stage1_four_cpd_baselines_detect_step_and_zero_f0_fa():
+def test_stage1_builtin_cpd_baselines_detect_step_and_zero_f0_fa():
+    desc_map, z_map = _synthetic_stage1_maps()
+    recs = ('F0L', 'F1L')
+    for fn, tol in (
+        (S1.run_pca_t2_spe, 0.25),
+        (S1.run_multivariate_cusum, 2.05),  # 26-d M-CUSUM backtracks up to 2.0 s from confirmation
+    ):
+        out, dt_s = fn(desc_map, z_map, recordings=recs)
+        assert dt_s >= 0.0
+        assert out['F0L'] is None, f'{fn.__name__} raised false alarm on stationary F0L'
+        assert out['F1L'] is not None, f'{fn.__name__} missed synthetic step at 7.0 s'
+        assert abs(out['F1L'] - 7.0) <= tol, f'{fn.__name__} offset too large: {out["F1L"]}'
+
+
+def test_stage1_ruptures_cpd_baselines_detect_step_and_zero_f0_fa():
+    pytest.importorskip('ruptures')
     desc_map, z_map = _synthetic_stage1_maps()
     recs = ('F0L', 'F1L')
     for fn, tol in (
         (S1.run_kernel_cpd_rbf, 0.25),
         (S1.run_pelt_l2, 0.25),
-        (S1.run_pca_t2_spe, 0.25),
-        (S1.run_multivariate_cusum, 2.05),  # 26-d M-CUSUM backtracks up to 2.0 s from confirmation
     ):
         out, dt_s = fn(desc_map, z_map, recordings=recs)
         assert dt_s >= 0.0
@@ -183,10 +205,9 @@ def test_group4_conv1d_autoencoder_reconstructs_exact_shape(in_ch, seq_len):
     assert torch.isfinite(rec).all()
 
 
-def test_stage3_group2_and_group4_synthetic_runners_end_to_end():
+def _synthetic_stage3_bundles():
     rng = np.random.default_rng(7)
     n_tr, n_sc = 120, 60
-    # Synthetic MELD [N, 130, 32] & Cycle [N, 26, 32] tensors with F0 healthy prefix + fault class
     rec_tr = ['F0L'] * 60 + ['F1L'] * 60
     t_tr = np.concatenate([np.linspace(3.1, 10.0, 60), np.linspace(4.0, 11.0, 60)])
     y_tr = np.array([0] * 80 + [1] * 40, dtype=np.int64)
@@ -213,7 +234,7 @@ def test_stage3_group2_and_group4_synthetic_runners_end_to_end():
     x_m_sc = rng.normal(0, 1, size=(n_sc, 130, 32)).astype(np.float32)
     x_m_sc[y_sc == 1, :10, :] += 3.0
 
-    bundles = {
+    return {
         'L': dict(
             direction='L_to_M',
             cohort_df=cohort_df,
@@ -225,11 +246,15 @@ def test_stage3_group2_and_group4_synthetic_runners_end_to_end():
         )
     }
 
-    for family in ('LogReg', 'LightGBM'):
-        for rep in ('standalone', 'meld'):
-            name, frames, eff = S3._run_group2(family, rep, bundles, seeds=[0])
-            assert name.endswith(family) and len(frames) == 1
-            assert frames[0]['p_fault'].notna().all() and eff['n_params'] > 0
+
+def test_stage3_group2_logreg_group4_and_common_window_summary_end_to_end():
+    bundles = _synthetic_stage3_bundles()
+    frames_all = []
+    for rep in ('standalone', 'meld'):
+        name, frames, eff = S3._run_group2('LogReg', rep, bundles, seeds=[0])
+        assert name.endswith('LogReg') and len(frames) == 1
+        assert frames[0]['p_fault'].notna().all() and eff['n_params'] > 0
+        frames_all.extend(frames)
 
     for rep in ('standalone', 'meld'):
         name_p, frames_p, _ = S3._run_group4_pca(rep, bundles, seeds=[0])
@@ -237,3 +262,18 @@ def test_stage3_group2_and_group4_synthetic_runners_end_to_end():
         assert frames_p[0]['p_fault'].notna().all()
         assert frames_i[0]['p_fault'].notna().all()
         assert 'PCA' in name_p and 'iForest' in name_i
+        frames_all.extend(frames_p)
+
+    common = S3.summarize_common_windows(pd.concat(frames_all, ignore_index=True), start_seconds_list=(0.36, 3.0))
+    assert set(common['common_start_s']) == {0.36, 3.0}
+    assert set(common['model']) == {'Standalone_LogReg', 'MELD_LogReg', 'Standalone_PCA-KDE-KLD', 'MELD_PCA-T2-SPE'}
+    assert S3._run_group3.__defaults__[-1] == 60
+
+
+def test_stage3_group2_lightgbm_synthetic_runner():
+    pytest.importorskip('lightgbm')
+    bundles = _synthetic_stage3_bundles()
+    for rep in ('standalone', 'meld'):
+        name, frames, eff = S3._run_group2('LightGBM', rep, bundles, seeds=[0])
+        assert name.endswith('LightGBM') and len(frames) == 1
+        assert frames[0]['p_fault'].notna().all() and eff['n_params'] > 0

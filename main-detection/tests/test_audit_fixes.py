@@ -539,6 +539,129 @@ def test_compare_and_compare_common_3rd_window_straddling_and_gap_safety():
     assert not bool(compare.events(df_gap).iloc[0]['detected'])
     assert pd.isna(compare_common.common_events(df_gap).iloc[0]['detected'])
 
+    # Long unbroken latched pre-onset FA spanning many post-onset windows stays strictly rejected
+    df_long_latch = _make_piece_df(
+        [4.91, 4.93, 4.95, 4.97, 4.99, 5.01, 5.03, 5.05, 5.07, 5.09, 5.11],
+        [1] * 11,
+        onset=5.0,
+    )
+    for row in (compare.events(df_long_latch).iloc[0], compare_common.common_events(df_long_latch).iloc[0]):
+        assert bool(row['false_alarm']) and bool(row['straddled_false_alarm'])
+        assert not bool(row['detected']) and not bool(row['clean_detected'])
+        assert np.isnan(row['confirmation_delay_s'])
+
+    # Pre-onset FA crosses onset, resets to pred=0, then triggers a new K=3 post-onset alarm -> accepted (not clean)
+    df_reset = _make_piece_df(
+        [4.93, 4.95, 4.97, 4.99, 5.01, 5.03, 5.05, 5.07, 5.09, 5.11, 5.13],
+        [1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1],
+        onset=5.0,
+    )
+    for row in (compare.events(df_reset).iloc[0], compare_common.common_events(df_reset).iloc[0]):
+        assert bool(row['false_alarm']) and bool(row['straddled_false_alarm'])
+        assert bool(row['detected']) and not bool(row['clean_detected'])
+        assert float(row['confirmation_delay_s']) == pytest.approx(0.13)
+        assert float(row['first_flag_delay_s']) == pytest.approx(0.09)
+
+    # Unconfirmed 2-window pre-onset run continuing across onset is NOT a K=3 pre-onset FA
+    df_two_pre = _make_piece_df([4.95, 4.97, 4.99, 5.01, 5.03, 5.05], [0, 1, 1, 1, 1, 1], onset=5.0)
+    for row in (compare.events(df_two_pre).iloc[0], compare_common.common_events(df_two_pre).iloc[0]):
+        assert not bool(row['false_alarm']) and not bool(row['straddled_false_alarm'])
+        assert bool(row['detected']) and bool(row['clean_detected'])
+        assert float(row['confirmation_delay_s']) == pytest.approx(0.05)
+
+    # Pre-existing fault (negative onset_in_crop = -1.0) measures delay from crop start (0.0) or common start (3.0)
+    df_pre = _make_piece_df([3.01, 3.03, 3.05, 3.07], [0, 1, 1, 1], onset=-1.0, scenario='pre_existing')
+    ev_pre = compare.events(df_pre).iloc[0]
+    cev_pre = compare_common.common_events(df_pre).iloc[0]
+    assert bool(ev_pre['detected']) and bool(ev_pre['clean_detected']) and not bool(ev_pre['false_alarm'])
+    assert not bool(ev_pre['has_before']) and float(ev_pre['confirmation_delay_s']) == pytest.approx(3.07)
+    assert bool(cev_pre['detected']) and bool(cev_pre['clean_detected']) and pd.isna(cev_pre['false_alarm'])
+    assert float(cev_pre['confirmation_delay_s']) == pytest.approx(0.07)
+
+
+def test_make_scenarios_supplementary_suite_and_invalid_suite(tmp_path):
+    data_dir = tmp_path / 'data'; data_dir.mkdir()
+    onset_dir = tmp_path / 'onsets'; onset_dir.mkdir()
+    out_csv = tmp_path / 'supp_scenarios.csv'
+
+    # F1L has long post-onset tail -> keeps pre_existing; F3L ends 1.5 s after onset -> pre_existing < 1 s dropped
+    specs = {'F0L': (10.0, None), 'F1L': (10.0, 5.0), 'F3L': (6.5, 5.0)}
+    for name, (end_t, onset_t) in specs.items():
+        times = np.linspace(0.0, end_t, int(round(end_t * 100)) + 1)
+        pd.DataFrame({'Time': times}).to_csv(data_dir / f'{name}.csv', index=False)
+        pd.DataFrame({'Time': [] if onset_t is None else [onset_t]}).to_csv(onset_dir / f'{name}.csv', index=False)
+
+    orig = MS.RECORDINGS
+    try:
+        MS.RECORDINGS = list(specs.keys())
+        MS.main(out_csv, data_dir=data_dir, onset_dir=onset_dir, suite='supplementary')
+        with pytest.raises(ValueError, match='Unknown scenario suite'):
+            MS.main(out_csv, data_dir=data_dir, onset_dir=onset_dir, suite='unknown')
+    finally:
+        MS.RECORDINGS = orig
+
+    df = pd.read_csv(out_csv)
+    got = {(r.recording, r.scenario) for r in df.itertuples(index=False)}
+    assert ('F1L', 'onset_after_3') in got
+    assert ('F1L', 'pre_existing') in got
+    assert ('F3L', 'pre_existing') not in got
+    assert ('F1L', 'healthy_start') not in got
+    assert ('F0L', 'healthy_start') in got
+    pre_row = df[(df.recording == 'F1L') & (df.scenario == 'pre_existing')].iloc[0]
+    assert float(pre_row['onset_in_crop']) == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_simple_diff_and_zero_pattern_controls_match_meld_shape_masks_and_invariants():
+    cfg_meld = _small_cfg(warmup=0.025, startup=0.8, start=0.0)
+    cfg_diff = deepcopy(cfg_meld)
+    cfg_diff['features']['score_kind'] = 'simple_diff'
+    cfg_zero = deepcopy(cfg_meld)
+    cfg_zero['features']['score_kind'] = 'zero_pattern'
+
+    ref = _make_synthetic_recording('F0_SD', n_samples=22000, seed=31)
+    rec = _make_synthetic_recording('F1_SD', n_samples=22000, seed=32)
+
+    # Exact formula check for _simple_diff_scores on a 2D array
+    arr = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 1.0], [7.0, 9.0]], dtype=np.float64)
+    s1, s2 = F._simple_diff_integral(arr)
+    bounds = (np.array([0]), np.array([2]), np.array([2]), np.array([4]), np.array([True]))
+    expected = float(np.sum((arr[2:].mean(0) - arr[:2].mean(0)) ** 2) + np.sum((arr[2:].std(0) - arr[:2].std(0)) ** 2))
+    assert float(F._simple_diff_scores(s1, s2, bounds)[0]) == pytest.approx(expected, rel=1e-12, abs=1e-12)
+
+    # Exact shift-invariance under constant DC offset + exact shape & validity mask parity with MELD
+    bank_m = F.fit_bank(ref, cfg_meld)
+    bank_d = F.fit_bank(ref, cfg_diff)
+    bm, lm, mm = F.raw_sequences(rec, bank_m, cfg_meld, onset=1.4)
+    bd, ld, md = F.raw_sequences(rec, bank_d, cfg_diff, onset=1.4)
+    pd.testing.assert_frame_equal(mm, md, check_exact=True)
+    np.testing.assert_array_equal(bm[:, 91:, :], bd[:, 91:, :])
+    np.testing.assert_array_equal(lm[:, 39:, :], ld[:, 39:, :])
+
+    shifted = F.Recording(rec.name, rec.values + 25.0, rec.times.copy(), rec.segments.copy())
+    # Level channels shift mean identically, leaving mean/std differences invariant once scaled by F0;
+    # verify _simple_diff_scores invariance directly on arbitrary additive shift
+    s1_sh, s2_sh = F._simple_diff_integral(arr + np.array([100.0, -50.0]))
+    assert float(F._simple_diff_scores(s1_sh, s2_sh, bounds)[0]) == pytest.approx(expected, rel=1e-10, abs=1e-10)
+
+    scaler_d = F.fit_scaler(bd, ld, cfg_diff)
+    xd = F.assemble(bd, ld, scaler_d, cfg_diff)
+    assert xd.shape == (len(md), 130, 32)
+    assert np.isfinite(xd).all()
+    assert sum(p.numel() for p in M.BinaryCNN1D(xd.shape[1], 64, 0.1).parameters() if p.requires_grad) == 226818
+
+    # ZeroPattern preserves exact missing-history 0.0 pattern while replacing valid slots with clipped N(0,1)
+    scaler_m = F.fit_scaler(bm, lm, cfg_meld)
+    xz1 = F.assemble(bm, lm, scaler_m, cfg_zero, rng=np.random.default_rng(123))
+    xz2 = F.assemble(bm, lm, scaler_m, cfg_zero, rng=np.random.default_rng(456))
+    assert xz1.shape == (len(mm), 130, 32)
+    assert np.isfinite(xz1).all()
+    valid_full = np.concatenate([F._base_valid(bm), F._lag_valid(lm)], axis=1)
+    assert np.all(xz1[~valid_full] == 0.0)
+    assert np.all(xz2[~valid_full] == 0.0)
+    assert not np.array_equal(xz1[valid_full], xz2[valid_full])
+    assert abs(float(xz1[valid_full].mean())) < 0.05
+    assert 0.9 < float(xz1[valid_full].std()) < 1.1
+
 
 def test_compare_decided_only_fpr_clean_metrics_and_no_mcc_or_recall_at_fpr(tmp_path):
     times = np.concatenate([np.arange(10) * 0.02 + 0.01, np.arange(10) * 0.02 + 6.01])
@@ -639,8 +762,10 @@ def test_compare_end_to_end_early_has_before_filter_and_seed_std(tmp_path):
 
 def test_cli_flags_for_ablations_and_device():
     checks = [
-        (MELD_DIR / 'train.py', ['--device', '--components', '--feature-dropout', '--warmup-seconds', '--onset-dir', '--output-dir']),
+        (MELD_DIR / 'train.py', ['--device', '--components', '--score-kind', '--feature-dropout', '--warmup-seconds', '--onset-dir', '--output-dir']),
         (MELD_DIR / 'scenarios.py', ['--device', '--output-dir', '--scenario-file']),
+        (MELD_DIR / 'ablation.py', ['--variants', '--include-controls', '--device']),
+        (MAIN_DIR / 'make_scenarios.py', ['--suite', '--output-dir', '--onset-dir']),
         (HOQUE_DIR / 'binary_delta.py', ['--device', '--onset-dir', '--output-dir']),
         (MAIN_DIR / 'retrain.py', ['--device', '--max-workers']),
     ]

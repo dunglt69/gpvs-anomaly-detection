@@ -1,12 +1,13 @@
-"""Run the full 9-variant MELD-CNN component and feature-dropout ablation study.
+"""Run the MELD-CNN component/dropout ablation study and matched-CNN representation controls.
 
-Reuses source-calibrated MELD raw sequences once per direction, then trains and
+Reuses source-calibrated raw sequences once per direction, then trains and
 evaluates all requested variants (default: all 2^3 - 1 = 7 non-empty subsets of
-{gaussian, energy, lag} plus symmetric lag-drop control and no-dropout control)
-through the exact gap-safe, straddle-rejecting evaluator in compare.py.
+{gaussian, energy, lag} plus symmetric lag-drop and no-dropout controls; plus
+optional matched-CNN controls: SimpleDiff 130ch mean+std differences and
+ZeroPattern noise+zero-fill shortcut diagnostic) through compare.py.
 
 Run from repository root:
-    python main-detection/MELD-CNN/ablation.py [--variants G+E+L G+E ...] [--seeds 0 1 2 3 4]
+    python main-detection/MELD-CNN/ablation.py [--variants G+E+L SimpleDiff ZeroPattern] [--seeds 0 1 2 3 4]
 """
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ class AblationVariant:
     components: Tuple[str, ...]
     feature_dropout: float = 0.1
     drop_lag: bool = False
+    score_kind: str = 'meld'
 
 
 ABLATION_VARIANTS: Tuple[AblationVariant, ...] = (
@@ -53,14 +55,20 @@ ABLATION_VARIANTS: Tuple[AblationVariant, ...] = (
     AblationVariant('E', ('energy',), 0.1, False),
     AblationVariant('L', ('lag',), 0.1, False),
 )
-VARIANT_MAP: Dict[str, AblationVariant] = {v.name: v for v in ABLATION_VARIANTS}
+CONTROL_VARIANTS: Tuple[AblationVariant, ...] = (
+    AblationVariant('SimpleDiff', ('gaussian', 'energy', 'lag'), 0.1, False, 'simple_diff'),
+    AblationVariant('ZeroPattern', ('gaussian', 'energy', 'lag'), 0.1, False, 'zero_pattern'),
+)
+ALL_VARIANTS: Tuple[AblationVariant, ...] = ABLATION_VARIANTS + CONTROL_VARIANTS
+VARIANT_MAP: Dict[str, AblationVariant] = {v.name: v for v in ALL_VARIANTS}
 
 
 def variant_config(base_cfg: dict, variant: AblationVariant, output_dir: Path) -> dict:
-    """Build an isolated MELD-CNN config for one ablation variant."""
+    """Build an isolated MELD-CNN config for one ablation or matched-CNN control variant."""
     cfg = deepcopy(base_cfg)
     cfg['output_dir'] = str(Path(output_dir).expanduser().resolve())
     cfg['features']['components'] = list(variant.components)
+    cfg['features']['score_kind'] = str(variant.score_kind)
     cfg['train']['feature_dropout'] = float(variant.feature_dropout)
     cfg['train']['drop_lag_in_feature_dropout'] = bool(variant.drop_lag)
     return cfg
@@ -131,9 +139,15 @@ def _score_scenarios_cached(
         models.append((seed, m.to(device)))
 
     frames = {seed: [] for seed, _ in models}
+    is_zero_pattern = F.selected_score_kind(vcfg) == 'zero_pattern'
     for row, onset, cohort, pb, pl, pm in cached['sc_items']:
-        x = F.assemble(pb, pl, cached['scaler'], vcfg)
+        x_shared = None if is_zero_pattern else F.assemble(pb, pl, cached['scaler'], vcfg)
         for seed, model in models:
+            if is_zero_pattern:
+                rng = np.random.default_rng(30_000 + int(seed) * 1000 + int(row.piece))
+                x = F.assemble(pb, pl, cached['scaler'], vcfg, rng=rng)
+            else:
+                x = x_shared
             p = pm[['right_sample_index']].assign(p_fault=predict_proba(model, x, device))
             merged = cohort.merge(p, on='right_sample_index', how='left')
             frames[seed].append(merged.assign(
@@ -204,12 +218,16 @@ def run_ablation(
     if not skip_scenarios and scenario_file is not None and Path(scenario_file).is_file():
         pieces = pd.read_csv(scenario_file)
 
-    cached_by_dir = {}
-    for source in directions:
-        t0 = time.perf_counter()
-        print(f'[ablation] Extracting shared raw MELD features for source={source}...', flush=True)
-        cached_by_dir[source] = _extract_direction_raw(base_cfg, source, pieces)
-        print(f'[ablation] Ready source={source} in {time.perf_counter() - t0:.1f}s', flush=True)
+    cache_kinds = sorted({'simple_diff' if v.score_kind == 'simple_diff' else 'meld' for v in variants})
+    cached_by_kind: Dict[Tuple[str, str], dict] = {}
+    for kind in cache_kinds:
+        extract_cfg = deepcopy(base_cfg)
+        extract_cfg['features']['score_kind'] = kind
+        for source in directions:
+            t0 = time.perf_counter()
+            print(f'[ablation] Extracting shared raw {kind} features for source={source}...', flush=True)
+            cached_by_kind[(kind, source)] = _extract_direction_raw(extract_cfg, source, pieces)
+            print(f'[ablation] Ready {kind} source={source} in {time.perf_counter() - t0:.1f}s', flush=True)
 
     scenario_frames: List[pd.DataFrame] = []
     orig_rows: List[pd.DataFrame] = []
@@ -217,18 +235,28 @@ def run_ablation(
     for variant in variants:
         v_out = output_dir / variant.name
         vcfg = variant_config(base_cfg, variant, v_out)
+        cache_kind = 'simple_diff' if variant.score_kind == 'simple_diff' else 'meld'
         print(
-            f'\n[ablation] Variant={variant.name} components={list(variant.components)} '
-            f'fd={variant.feature_dropout} drop_lag={variant.drop_lag}',
+            f'\n[ablation] Variant={variant.name} score_kind={variant.score_kind} '
+            f'components={list(variant.components)} fd={variant.feature_dropout} drop_lag={variant.drop_lag}',
             flush=True,
         )
         for source in directions:
-            cached = cached_by_dir[source]
-            xs = F.assemble(cached['sb'], cached['sl'], cached['scaler'], vcfg)
-            xt = F.assemble(cached['tb'], cached['tl'], cached['scaler'], vcfg)
-            data = (xs, cached['sm'], xt, cached['tm'], cached['bank'], cached['scaler'])
-            for seed in seeds:
-                T.train_seed(vcfg, data, cached['direction'], seed, device)
+            cached = cached_by_kind[(cache_kind, source)]
+            if variant.score_kind == 'zero_pattern':
+                for seed in seeds:
+                    xs = F.assemble(cached['sb'], cached['sl'], cached['scaler'], vcfg,
+                                    rng=np.random.default_rng(10_000 + int(seed)))
+                    xt = F.assemble(cached['tb'], cached['tl'], cached['scaler'], vcfg,
+                                    rng=np.random.default_rng(20_000 + int(seed)))
+                    data = (xs, cached['sm'], xt, cached['tm'], cached['bank'], cached['scaler'])
+                    T.train_seed(vcfg, data, cached['direction'], seed, device)
+            else:
+                xs = F.assemble(cached['sb'], cached['sl'], cached['scaler'], vcfg)
+                xt = F.assemble(cached['tb'], cached['tl'], cached['scaler'], vcfg)
+                data = (xs, cached['sm'], xt, cached['tm'], cached['bank'], cached['scaler'])
+                for seed in seeds:
+                    T.train_seed(vcfg, data, cached['direction'], seed, device)
             if pieces is not None:
                 sc_df = _score_scenarios_cached(vcfg, cached, seeds, device)
                 scenario_frames.append(sc_df.assign(model=variant.name))
@@ -261,9 +289,14 @@ def main():
     parser.add_argument(
         '--variants',
         nargs='+',
-        default=[v.name for v in ABLATION_VARIANTS],
+        default=None,
         choices=list(VARIANT_MAP),
-        help='ablation variants to run (default: all 9 Arm B variants)',
+        help='ablation or control variants to run (default: all 9 Arm B variants)',
+    )
+    parser.add_argument(
+        '--include-controls',
+        action='store_true',
+        help='append matched-CNN controls (SimpleDiff, ZeroPattern) when --variants is omitted',
     )
     parser.add_argument('--directions', nargs='+', default=['L', 'M'], choices=['L', 'M'])
     parser.add_argument('--seeds', nargs='+', type=int, default=None)
@@ -287,7 +320,10 @@ def main():
         if val is not None:
             cfg[key] = str(val.expanduser().resolve())
     seeds = args.seeds if args.seeds is not None else list(cfg['seeds'])
-    selected = [VARIANT_MAP[name] for name in args.variants]
+    if args.variants is not None:
+        selected = [VARIANT_MAP[name] for name in args.variants]
+    else:
+        selected = list(ALL_VARIANTS if args.include_controls else ABLATION_VARIANTS)
     run_ablation(
         cfg,
         selected,
