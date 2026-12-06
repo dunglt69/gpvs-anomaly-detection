@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 import compare
-from compare import WINDOW_STRIDE, confirmations, straddles_pre_onset_alarm, summarize_windows
+from compare import WINDOW_STRIDE, confirmations, first_valid_fault_alarm, straddles_pre_onset_alarm, summarize_windows
 
 START = 3.0
 WINDOW_KEYS = ['direction', 'seed', 'piece', 'right_sample_index']
@@ -60,15 +60,12 @@ def common_events(common):
         normal_alarms = confirmations(normal & predicted_fault, right)
         can_detect = confirmations(fault & decided, right).size > 0
         can_false_alarm = confirmations(normal & decided, right).size > 0
-        straddled = bool(
-            fault_alarms.size
-            and straddles_pre_onset_alarm(int(fault_alarms[0]), normal, predicted_fault, right)
-        )
-        detected = bool(fault_alarms.size and not straddled) if can_detect else None
+        valid_alarm, straddled = first_valid_fault_alarm(fault_alarms, normal, predicted_fault, right)
+        detected = (valid_alarm is not None) if can_detect else None
         false_alarm = bool(normal_alarms.size) if can_false_alarm else None
         clean_detected = bool(detected and not bool(normal_alarms.size)) if can_detect else None
-        confirm_delay = float(time[fault_alarms[0]] - ref) if detected else np.nan
-        first_flag_delay = float(time[fault_alarms[0] - (compare.K - 1)] - ref) if detected else np.nan
+        confirm_delay = float(time[valid_alarm] - ref) if detected else np.nan
+        first_flag_delay = float(time[valid_alarm - (compare.K - 1)] - ref) if detected else np.nan
         rows.append(dict(
             model=model,
             direction=direction,

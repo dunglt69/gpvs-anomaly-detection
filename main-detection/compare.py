@@ -4,8 +4,9 @@ Window metrics exclude windows whose centres are within 0.5 s of the onset and
 are evaluated strictly over decided windows (never treating undecided windows
 as normal predictions), while exporting `decision_coverage` explicitly.
 Event metrics require runs of three contiguous fault predictions (reset across
-sample-index gaps), reject pre-onset false alarms that remain latched across
-the onset, report `clean_detected` alongside `detected`, and measure
+sample-index gaps), ignore confirmations belonging to a pre-onset false alarm
+that stays latched across onset while accepting a new post-onset confirmation
+after reset, report `clean_detected` alongside `detected`, and measure
 confirmation delay to the third confirming window (plus `first_flag_delay_s`
 to the first window in the confirming run) from the later of onset and crop start.
 Run: python compare.py [--run-dir DIR]  ->  <run_dir>/comparison/
@@ -102,26 +103,33 @@ def confirmations(mask, right_indices, k=K, stride=WINDOW_STRIDE):
     return np.flatnonzero(confirmed)
 
 
-def straddles_pre_onset_alarm(first_confirm_idx, normal_mask, pred_mask, right_indices, k=K, stride=WINDOW_STRIDE):
-    """Return True iff the confirming post-onset run continues a contiguous >=k pre-onset false alarm."""
+def straddles_pre_onset_alarm(confirm_idx, normal_mask, pred_mask, right_indices, k=K, stride=WINDOW_STRIDE):
+    """Return True iff the contiguous pred==True run ending at confirm_idx continues a >=k pre-onset false alarm."""
     normal = np.asarray(normal_mask, dtype=bool)
     pred = np.asarray(pred_mask, dtype=bool)
     right = np.asarray(right_indices, dtype=np.int64)
-    run_start = int(first_confirm_idx) - (k - 1)
-    if run_start <= 0:
+    idx = int(confirm_idx)
+    if idx <= 0 or idx >= len(pred) or not pred[idx]:
         return False
-    streak = 0
-    j = run_start
-    while j > 0:
-        if right[j] - right[j - 1] != stride:
-            break
-        if not (normal[j - 1] and pred[j - 1]):
-            break
-        streak += 1
-        if streak >= k:
-            return True
-        j -= 1
-    return False
+    run_start = idx
+    while run_start > 0 and right[run_start] - right[run_start - 1] == stride and pred[run_start - 1]:
+        run_start -= 1
+    return bool(confirmations(normal[run_start:idx + 1], right[run_start:idx + 1], k=k, stride=stride).size > 0)
+
+
+def first_valid_fault_alarm(fault_alarms, normal_mask, pred_mask, right_indices, k=K, stride=WINDOW_STRIDE):
+    """Return (valid_idx_or_None, first_alarm_straddled), scanning past onset-latched false alarms."""
+    if not len(fault_alarms):
+        return None, False
+    first_idx = int(fault_alarms[0])
+    first_straddled = straddles_pre_onset_alarm(first_idx, normal_mask, pred_mask, right_indices, k=k, stride=stride)
+    if not first_straddled:
+        return first_idx, False
+    for idx in fault_alarms[1:]:
+        idx_int = int(idx)
+        if not straddles_pre_onset_alarm(idx_int, normal_mask, pred_mask, right_indices, k=k, stride=stride):
+            return idx_int, True
+    return None, True
 
 
 def events(w):
@@ -153,13 +161,10 @@ def events(w):
         )
         if not healthy:
             fault_alarms = confirmations(fault & pred, right)
-            straddled = bool(
-                fault_alarms.size
-                and straddles_pre_onset_alarm(int(fault_alarms[0]), normal, pred, right)
-            )
-            detected = bool(fault_alarms.size and not straddled)
-            confirm_delay = float(time[fault_alarms[0]] - ref) if detected else np.nan
-            first_flag_delay = float(time[fault_alarms[0] - (K - 1)] - ref) if detected else np.nan
+            valid_alarm, straddled = first_valid_fault_alarm(fault_alarms, normal, pred, right)
+            detected = valid_alarm is not None
+            confirm_delay = float(time[valid_alarm] - ref) if detected else np.nan
+            first_flag_delay = float(time[valid_alarm - (K - 1)] - ref) if detected else np.nan
             row.update(
                 detected=detected,
                 straddled_false_alarm=straddled,

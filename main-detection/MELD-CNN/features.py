@@ -22,7 +22,16 @@ import pandas as pd
 VARIABLES = ['Ipv', 'Vpv', 'Vdc', 'ia', 'ib', 'ic', 'va', 'vb', 'vc', 'Iabc', 'If', 'Vabc', 'Vf']
 LEVEL_CHANNELS = {'Ipv', 'Vpv', 'Vdc', 'Iabc', 'If', 'Vabc', 'Vf'}
 COMPONENTS = ('gaussian', 'energy', 'lag')
+SCORE_KINDS = ('meld', 'simple_diff', 'zero_pattern')
 N_LAG = 3
+
+
+def selected_score_kind(cfg):
+    """Score statistic family: 'meld' (default), 'simple_diff' (mean+std L2^2), or 'zero_pattern' (noise+zero-fill)."""
+    kind = cfg.get('features', {}).get('score_kind', 'meld')
+    if kind not in SCORE_KINDS:
+        raise ValueError(f'unknown score_kind: {kind!r}; choose from {list(SCORE_KINDS)}')
+    return kind
 
 
 def selected_components(cfg):
@@ -212,9 +221,37 @@ def _kernel_scores(kernel, bounds):
     return _integral_scores(integral, bounds, tolerance)
 
 
+def _simple_diff_integral(x):
+    """1D prefix sums of x and x^2 in float64 for O(n) mean+std squared-difference scores."""
+    arr = np.asarray(x, dtype=np.float64)
+    if not np.isfinite(arr).all():
+        raise ValueError('non-finite descriptor values')
+    zeros = np.zeros((1, arr.shape[1]), dtype=np.float64)
+    return np.vstack([zeros, np.cumsum(arr, axis=0)]), np.vstack([zeros, np.cumsum(arr * arr, axis=0)])
+
+
+def _simple_diff_scores(s1, s2, bounds):
+    """Squared L2 difference of window means and stds between [a,b) and [c,d): ||mu_R-mu_L||^2 + ||sd_R-sd_L||^2."""
+    a, b, c, d, valid = bounds
+    out = np.zeros(len(valid), dtype=np.float64)
+    if not valid.any():
+        return out
+    a, b, c, d = [idx[valid] for idx in (a, b, c, d)]
+    nl = (b - a)[:, None].astype(np.float64)
+    nr = (d - c)[:, None].astype(np.float64)
+    ml = (s1[b] - s1[a]) / nl
+    mr = (s1[d] - s1[c]) / nr
+    vl = np.maximum((s2[b] - s2[a]) / nl - ml * ml, 0.0)
+    vr = np.maximum((s2[d] - s2[c]) / nr - mr * mr, 0.0)
+    score = np.sum((mr - ml) ** 2, axis=1) + np.sum((np.sqrt(vr) - np.sqrt(vl)) ** 2, axis=1)
+    out[valid] = np.maximum(score, 0.0)
+    return out
+
+
 def _all_profiles(rec, ends, desc, seg, bank, cfg, start_seconds=None):
-    """Single-pass base (Gaussian + Energy) and lagged MMD^2 profiles in unified elapsed coordinates."""
+    """Single-pass base (Gaussian + Energy, or simple_diff) and lagged profiles in unified elapsed coordinates."""
     opts = cfg['features']
+    score_kind = selected_score_kind(cfg)
     fs, width = cfg['sample_rate_hz'], opts['descriptor_samples']
     contexts = opts['gaussian_contexts_seconds'] + opts['energy_contexts_seconds']
     n_gauss = len(opts['gaussian_contexts_seconds'])
@@ -243,23 +280,35 @@ def _all_profiles(rec, ends, desc, seg, bank, cfg, start_seconds=None):
         lmask[sel] = np.column_stack([bd[-1] for bd in lag_bounds])
         for j in range(n_vars):
             x = (desc[sel, j] - center[j]) / scale[j]
-            distances = squared_distances(x)
-            g_int, g_tol = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
-            for k in range(n_gauss):
-                raw[sel, j * n_gauss + k] = _integral_scores(g_int, bounds[k], g_tol)
-            for k, bd in enumerate(lag_bounds):
-                lraw[sel, j * n_lag + k] = _integral_scores(g_int, bd, g_tol)
-            e_int, e_tol = _kernel_integral(energy_kernel(x, distances))
-            for k in range(n_energy):
-                raw[sel, n_vars * n_gauss + j * n_energy + k] = _integral_scores(
-                    e_int, bounds[n_gauss + k], e_tol
-                )
+            if score_kind == 'simple_diff':
+                s1, s2 = _simple_diff_integral(x)
+                for k in range(n_gauss):
+                    raw[sel, j * n_gauss + k] = _simple_diff_scores(s1, s2, bounds[k])
+                for k, bd in enumerate(lag_bounds):
+                    lraw[sel, j * n_lag + k] = _simple_diff_scores(s1, s2, bd)
+                for k in range(n_energy):
+                    raw[sel, n_vars * n_gauss + j * n_energy + k] = _simple_diff_scores(
+                        s1, s2, bounds[n_gauss + k]
+                    )
+            else:
+                distances = squared_distances(x)
+                g_int, g_tol = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
+                for k in range(n_gauss):
+                    raw[sel, j * n_gauss + k] = _integral_scores(g_int, bounds[k], g_tol)
+                for k, bd in enumerate(lag_bounds):
+                    lraw[sel, j * n_lag + k] = _integral_scores(g_int, bd, g_tol)
+                e_int, e_tol = _kernel_integral(energy_kernel(x, distances))
+                for k in range(n_energy):
+                    raw[sel, n_vars * n_gauss + j * n_energy + k] = _integral_scores(
+                        e_int, bounds[n_gauss + k], e_tol
+                    )
     return raw, masks, lraw, lmask
 
 
 def raw_profiles(ends, desc, seg, bank, cfg):
-    """Gaussian + Energy MMD values and shared validity masks."""
+    """Base adjacent discrepancy profiles (Gaussian + Energy MMD, or simple_diff) and shared validity masks."""
     opts = cfg['features']
+    score_kind = selected_score_kind(cfg)
     contexts = opts['gaussian_contexts_seconds'] + opts['energy_contexts_seconds']
     n_gauss = len(opts['gaussian_contexts_seconds'])
     n_energy = len(opts['energy_contexts_seconds'])
@@ -274,21 +323,31 @@ def raw_profiles(ends, desc, seg, bank, cfg):
         masks[sel] = np.column_stack([b[-1] for b in bounds])
         for j in range(n_vars):
             x = (desc[sel, j] - center[j]) / scale[j]
-            distances = squared_distances(x)
-            g_int, g_tol = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
-            for k in range(n_gauss):
-                raw[sel, j * n_gauss + k] = _integral_scores(g_int, bounds[k], g_tol)
-            e_int, e_tol = _kernel_integral(energy_kernel(x, distances))
-            for k in range(n_energy):
-                raw[sel, n_vars * n_gauss + j * n_energy + k] = _integral_scores(
-                    e_int, bounds[n_gauss + k], e_tol
-                )
+            if score_kind == 'simple_diff':
+                s1, s2 = _simple_diff_integral(x)
+                for k in range(n_gauss):
+                    raw[sel, j * n_gauss + k] = _simple_diff_scores(s1, s2, bounds[k])
+                for k in range(n_energy):
+                    raw[sel, n_vars * n_gauss + j * n_energy + k] = _simple_diff_scores(
+                        s1, s2, bounds[n_gauss + k]
+                    )
+            else:
+                distances = squared_distances(x)
+                g_int, g_tol = _kernel_integral(gaussian_kernel(x, bands[j], opts['bandwidth_factors'], distances))
+                for k in range(n_gauss):
+                    raw[sel, j * n_gauss + k] = _integral_scores(g_int, bounds[k], g_tol)
+                e_int, e_tol = _kernel_integral(energy_kernel(x, distances))
+                for k in range(n_energy):
+                    raw[sel, n_vars * n_gauss + j * n_energy + k] = _integral_scores(
+                        e_int, bounds[n_gauss + k], e_tol
+                    )
     return raw, masks
 
 
 def lag_raw(rec, bank, cfg, start_seconds):
-    """Lagged MMD [n, 13*n_lag] (column j*n_lag+k) and validity [n, n_lag]; older window starts >= start_seconds."""
+    """Lagged discrepancy [n, 13*n_lag] (column j*n_lag+k) and validity [n, n_lag]; older window starts >= start_seconds."""
     ends, desc, seg = descriptors(rec, cfg)
+    score_kind = selected_score_kind(cfg)
     fs, width = cfg['sample_rate_hz'], cfg['features']['descriptor_samples']
     n_lag = len(cfg['lags'])
     n_vars = len(VARIABLES)
@@ -307,12 +366,17 @@ def lag_raw(rec, bank, cfg, start_seconds):
             bounds.append((a, b, c, d, valid & (e - lag_n - h_n >= first_allowed)))
         masks[sel] = np.column_stack([bd[-1] for bd in bounds])
         for j in range(n_vars):
-            g_int, g_tol = _kernel_integral(
-                gaussian_kernel((desc[sel, j] - center[j]) / scale[j], bands[j],
-                                cfg['features']['bandwidth_factors'])
-            )
-            for k, bd in enumerate(bounds):
-                raw[sel, j * n_lag + k] = _integral_scores(g_int, bd, g_tol)
+            x = (desc[sel, j] - center[j]) / scale[j]
+            if score_kind == 'simple_diff':
+                s1, s2 = _simple_diff_integral(x)
+                for k, bd in enumerate(bounds):
+                    raw[sel, j * n_lag + k] = _simple_diff_scores(s1, s2, bd)
+            else:
+                g_int, g_tol = _kernel_integral(
+                    gaussian_kernel(x, bands[j], cfg['features']['bandwidth_factors'])
+                )
+                for k, bd in enumerate(bounds):
+                    raw[sel, j * n_lag + k] = _integral_scores(g_int, bd, g_tol)
     return ends, raw, masks, seg
 
 
@@ -431,9 +495,14 @@ def _z(x, mean, std, valid, cfg):
     return np.where(valid, z, 0)
 
 
-def assemble(base, lag, scaler, cfg):
-    """Scaled score tensor [N, C, T] for active components in ('gaussian', 'energy', 'lag') (130ch default, no masks)."""
+def assemble(base, lag, scaler, cfg, rng=None):
+    """Scaled score tensor [N, C, T] for active components in ('gaussian', 'energy', 'lag') (130ch default, no masks).
+
+    When cfg['features']['score_kind'] == 'zero_pattern', preserves the exact missing-history 0.0
+    zero-fill pattern while replacing every valid entry with clipped i.i.d. N(0, 1) noise.
+    """
     opts = cfg['features']
+    score_kind = selected_score_kind(cfg)
     n_gauss = len(opts['gaussian_contexts_seconds'])
     n_energy = len(opts['energy_contexts_seconds'])
     n_lag = len(cfg['lags'])
@@ -441,10 +510,16 @@ def assemble(base, lag, scaler, cfg):
     n_gauss_ch = n_vars * n_gauss
     n_base_ch = n_vars * (n_gauss + n_energy)
     n_lag_ch = n_vars * n_lag
-    b = _z(base[:, :n_base_ch], scaler['base_mean'], np.asarray(scaler['base_std']),
-           _base_valid(base, n_gauss, n_energy), cfg)
-    lg = _z(lag[:, :n_lag_ch], scaler['lag_mean'], np.asarray(scaler['lag_std']),
-            _lag_valid(lag, n_lag), cfg)
+    b_valid = _base_valid(base, n_gauss, n_energy)
+    l_valid = _lag_valid(lag, n_lag)
+    if score_kind == 'zero_pattern':
+        gen = np.random.default_rng() if rng is None else rng
+        clip = float(opts['clip'])
+        b = np.where(b_valid, np.clip(gen.standard_normal(b_valid.shape), -clip, clip), 0.0)
+        lg = np.where(l_valid, np.clip(gen.standard_normal(l_valid.shape), -clip, clip), 0.0)
+    else:
+        b = _z(base[:, :n_base_ch], scaler['base_mean'], np.asarray(scaler['base_std']), b_valid, cfg)
+        lg = _z(lag[:, :n_lag_ch], scaler['lag_mean'], np.asarray(scaler['lag_std']), l_valid, cfg)
     active = selected_components(cfg)
     parts = []
     if 'gaussian' in active:

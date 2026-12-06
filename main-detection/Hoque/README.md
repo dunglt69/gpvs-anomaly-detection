@@ -6,16 +6,16 @@
 
 `binary_delta.py` huấn luyện CNN với hai lớp khỏe và lỗi, cùng onset MMD và kịch bản đánh giá như MELD-CNN. Hoque (Raw) dùng trực tiếp dạng sóng 13 tín hiệu. Hoque (Delta) trừ giá trị tham chiếu theo kênh tính từ ba giây đầu của từng đoạn. Cả hai biến thể chuẩn hóa theo thống kê tập nguồn và huấn luyện 15 epoch.
 
-Các lệnh dưới đây dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán cả hai biến thể. Bảng điểm của lượt này tính cửa sổ chưa có quyết định là khỏe.
+Các lệnh dưới đây dùng các cửa sổ có tâm từ giây thứ 3 để huấn luyện và dự đoán cả hai biến thể (hoặc từ cửa sổ 20 ms đầu tiên cho Raw khi truyền `--raw-from-start`). Bộ chấm `compare.py` chỉ tính metrics cửa sổ trên các cửa sổ **đã ra quyết định** kèm `decision_coverage` (không ép cửa sổ chưa quyết định thành nhãn khỏe).
 
 Chuẩn bị dữ liệu và onset theo [hướng dẫn chung](../README.md#cài-đặt-và-chạy-lại). Training chỉ cần CSV gốc và onset, không đọc hoặc tạo scenarios. Delta và Raw chạy độc lập, lần lượt ghi vào `outputs/Hoque-Delta/` và `outputs/Hoque-Raw/` ở gốc repo.
 
-Để huấn luyện và kiểm tra trên CUDA GPU 0, chạy từ thư mục gốc của repo.
+Để huấn luyện và kiểm tra chuẩn hóa trên CPU (khớp toàn bộ bảng kết quả CPU trong [RESULTS_MMD.md](../RESULTS_MMD.md)), chạy từ thư mục gốc của repo:
 
 ```sh
 export OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
-CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input delta
-CUDA_VISIBLE_DEVICES=0 python main-detection/Hoque/binary_delta.py --input raw
+python main-detection/Hoque/binary_delta.py --input delta --device cpu
+python main-detection/Hoque/binary_delta.py --input raw --raw-from-start --device cpu
 ```
 
 Dự đoán trên bản ghi gốc, checkpoint và chỉ số được lưu theo hướng và seed trong thư mục riêng của mỗi mô hình. `--output-dir` chọn thư mục đầu ra khác; `--data-dir` và `--onset-dir` chọn CSV gốc và thư mục `onsets/` của lượt MMD. Training ghi lại kết quả khi dùng cùng thư mục; chọn thư mục mới để giữ lượt trước. [Báo cáo đối chiếu](../RESULTS_MMD.md)

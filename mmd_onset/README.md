@@ -27,7 +27,7 @@ Phương pháp tìm hồi cứu một mốc chuyển tiếp cho mỗi bản ghi 
 
 ## Chạy và đọc đầu ra
 
-Cài thư viện và đặt dữ liệu theo [README tiếng Việt](../README.vi.md#cài-đặt-môi-trường). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds: 0.0` và `onset.search_start_seconds: 0.5`: giữ dữ liệu từ mẫu đầu để tính descriptor, chuẩn hóa và hiệu chuẩn F0, nhưng chỉ xét điểm cắt ứng viên từ giây 0,5. Dữ liệu trước giây 0,5 vẫn có thể làm ngữ cảnh bên trái của điểm cắt; mỗi điểm cắt cần đủ dữ liệu hai phía theo ngữ cảnh của nhánh. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
+Cài thư viện và đặt dữ liệu theo [README tiếng Việt](../README.vi.md#cài-đặt-môi-trường). Chạy từ thư mục gốc của repo. Cấu hình mặc định đặt `warmup_seconds: 0.0` và `onset.search_start_seconds: 0.5`: giữ dữ liệu từ mẫu đầu để tính descriptor, đồng thời hàm dùng chung `_search_window()` áp cùng miền thời gian `t ≥ 0,5 s` (và lề cuối `search_end_margin_seconds`) cho cả hiệu chuẩn cực đại `F0` lẫn bước tìm điểm cắt ứng viên — loại bỏ hoàn toàn méo hiệu chuẩn do cú nhảy khởi tạo virtual PMU `20 ms` đầu bản ghi (`224,28× / 243,93×` trên `Vabc`). Dữ liệu trước giây 0,5 vẫn có thể làm ngữ cảnh bên trái của điểm cắt; mỗi điểm cắt cần đủ dữ liệu hai phía theo ngữ cảnh của nhánh. Bản ghi F0 tương ứng được đọc tự động khi chạy một tập con.
 
 ```sh
 python -m mmd_onset.run
@@ -52,6 +52,37 @@ python -m mmd_onset.sensitivity --baseline-run outputs/mmd_onset/gpvs_13ch_no_wa
 Mỗi cấu hình thay một tham số, gồm cổng ED `4.5, 5, 5.5, 6, 6.5, 7, 8`, cổng Gaussian biên `1.5, 1.75, 2, 2.25, 2.5` hoặc tỷ lệ giữ đỉnh Gaussian `0.90, 0.925, 0.95, 0.975, 0.99`. Các lượt dùng chung điểm và ngưỡng F0. Cấu hình mặc định được chấm một lần và đối chiếu với onset đã lưu nếu truyền `--baseline-run`.
 
 Kết quả vào `outputs/mmd_onset/onset_parameter_sensitivity/`. `summary.csv` tổng hợp số onset, nhánh được chọn, số mốc thay đổi và độ dịch tối đa. `per_recording.csv` lưu cả tọa độ lưới và tọa độ cuối. `healthy_controls.csv` lưu tám kiểm tra phát triển, gồm đánh giá chéo hai nửa F0 và các đoạn đầu đến giây thứ 7 của F6/F7 được xem là khỏe. Các phép kiểm tra dùng lại cùng những lần thu GPVS-Faults.
+
+Kết quả xác minh CPU đủ **15/15 cấu hình** sau khi đồng bộ `_search_window()`:
+
+| Nhóm tham số quét | Giá trị kiểm thử | Đổi nhánh | Onset thêm/mất | Lệch tối đa (ms) | Đối chứng khỏe |
+|---|---|---:|---:|---:|---:|
+| Cổng ED (`strong_peak_ratio`) | `4.5, 5, 5.5, 6, 6.5, 7, 8` | 0 | 0/0 | 0,00 | 0/8 |
+| Cổng Gaussian biên (`max_local_ratio`) | `1.5, 1.75, 2, 2.25, 2.5` | 2 | 0/0 | 50,00 (`49,995`) | 0/8 |
+| Tỷ lệ giữ đỉnh Gaussian (`early_fraction`) | `90, 92.5, 95, 97.5, 99%` | 0 | 0/0 | 20,00 (`19,998`) | 0/8 |
+
+### Đối chiếu các phương pháp phát hiện điểm gãy (CPD baselines)
+
+Chạy so sánh cắt nhánh `mmd_onset` và 4 thuật toán CPD độc lập trên cùng 26-d cycle descriptors hiệu chuẩn theo F0:
+
+```bash
+python -m mmd_onset.baselines
+```
+
+*Lưu ý diễn giải: độ lệch thời gian giữa các phương pháp đo mức độ nhất quán giữa các thuật toán CPD trên GPVS-Faults (do mốc tiêm lỗi theo mẫu của mô phỏng chưa công bố).*
+
+| Phương pháp định vị onset / CPD (CPU) | Bắt lỗi (`/12`) | Báo nhầm F0 (`/2`) | Cờ F4 (`/2`) | Lệch trung vị vs MMD (`ms`) | Lệch tối đa (`ms`) | Trong `≤ 50 ms` | Lệch trung vị vs Hoque (`ms`) | Thời gian (`s/file`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`mmd_onset` (Full)** | **12/12** | **0/2** | **0/2** | 0,00 | 0,00 | **12/12** | 19,80 | 5,281 |
+| `mmd_onset` (Chỉ nhánh ED) | 8/12 | 0/2 | 0/2 | 0,00 | 0,00 | 8/12 | 17,69 | 5,281 |
+| `mmd_onset` (Chỉ nhánh Gaussian) | 11/12 | 0/2 | 0/2 | 10,20 | 1874,91 | 10/12 | 30,00 | 5,281 |
+| `mmd_onset` (Chỉ nhánh Joint) | 11/12 | 0/2 | 0/2 | 40,00 | 3432,25 | 7/12 | 69,99 | 5,281 |
+| `mmd_onset` (Bỏ tinh chỉnh mẫu) | 12/12 | 0/2 | 0/2 | 18,40 | 34,90 | 12/12 | 39,98 | 5,281 |
+| Mốc Hoque (`onsets.csv`) | 12/12 | 0/2 | 0/2 | 19,80 | 266,97 | 11/12 | 0,00 | — |
+| KernelCPD-RBF (`ruptures`) | 11/12 | 0/2 | 0/2 | 10,20 | 30,00 | 11/12 | 10,00 | 0,395 |
+| PELT-L2 (`ruptures`) | 9/12 | 0/2 | 1/2 | 20,00 | 43,00 | 9/12 | 20,00 | 1,720 |
+| Multivariate CUSUM | 12/12 | 0/2 | 2/2 | 8767,88 | 11538,81 | 0/12 | 8785,57 | 0,286 |
+| PCA Hotelling T²+SPE | 12/12 | 0/2 | 2/2 | 8174,19 | 11058,86 | 1/12 | 8189,18 | 0,284 |
 
 | Đầu ra | Nội dung |
 |---|---|

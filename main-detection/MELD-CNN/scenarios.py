@@ -52,6 +52,7 @@ def main():
         eval_cfg['data_dir'] = cfg['data_dir']
         eval_cfg['train']['device'] = cfg['train'].get('device', 'auto')
         expected_components = F.selected_components(eval_cfg)
+        expected_score_kind = F.selected_score_kind(eval_cfg)
         cohort_cfg = dict(eval_cfg, start_seconds=0.0)
         cohort_start = cohort_cfg['start_seconds']
         models = []
@@ -59,6 +60,7 @@ def main():
             assert b['bank'] == bank and b['scaler'] == scaler
             assert b['in_channels'] == bundles[0]['in_channels']
             assert F.selected_components(b['config']) == expected_components
+            assert F.selected_score_kind(b['config']) == expected_score_kind
             assert b['config']['warmup_seconds'] == eval_cfg['warmup_seconds']
             settings = b['config']['model']
             m = BinaryCNN1D(b['in_channels'], settings['hidden_features'], settings['dropout'])
@@ -74,8 +76,16 @@ def main():
             onset = None if np.isnan(row.onset_in_crop) else row.onset_in_crop
             cohort = F.window_metadata(piece, cohort_cfg, onset)
             base, lag, meta = F.raw_sequences(piece, bank, eval_cfg)  # label-free
-            x = F.assemble(base, lag, scaler, eval_cfg)
+            is_zero = expected_score_kind == 'zero_pattern'
+            x_shared = None if is_zero else F.assemble(base, lag, scaler, eval_cfg)
             for seed, model in models:
+                if is_zero:
+                    x = F.assemble(
+                        base, lag, scaler, eval_cfg,
+                        rng=np.random.default_rng(30_000 + int(seed) * 1000 + int(row.piece)),
+                    )
+                else:
+                    x = x_shared
                 p = meta[['right_sample_index']].assign(p_fault=predict_proba(model, x, device))
                 f = cohort.merge(p, on='right_sample_index', how='left')
                 frames[seed].append(f.assign(piece=row.piece, scenario=row.scenario, decided=f.p_fault.notna(),

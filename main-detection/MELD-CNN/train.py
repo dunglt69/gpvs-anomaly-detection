@@ -77,8 +77,13 @@ def prepare_direction(cfg, source):
     scaler = F.fit_scaler(sb, sl, cfg)  # source train only
     tb, tl, tm = build_inputs([recs[n] for n in names[other(source)]], bank, None, cfg, onsets)
     keep = ~tm.near_onset.to_numpy()
-    return (F.assemble(sb, sl, scaler, cfg), sm, F.assemble(tb[keep], tl[keep], scaler, cfg),
-            tm.loc[keep].reset_index(drop=True), bank, scaler)
+    if F.selected_score_kind(cfg) == 'zero_pattern':
+        xs = F.assemble(sb, sl, scaler, cfg, rng=np.random.default_rng(10_000))
+        xt = F.assemble(tb[keep], tl[keep], scaler, cfg, rng=np.random.default_rng(20_000))
+    else:
+        xs = F.assemble(sb, sl, scaler, cfg)
+        xt = F.assemble(tb[keep], tl[keep], scaler, cfg)
+    return xs, sm, xt, tm.loc[keep].reset_index(drop=True), bank, scaler
 
 
 def binary_metrics(y, p, prob):
@@ -196,6 +201,8 @@ def main():
     ap.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override train.device')
     ap.add_argument('--components', nargs='+', choices=list(F.COMPONENTS), default=None,
                     help='subset of score components to include (default from config.yaml: gaussian energy lag)')
+    ap.add_argument('--score-kind', choices=list(F.SCORE_KINDS), default=None,
+                    help='discrepancy score statistic: meld (default), simple_diff, or zero_pattern')
     ap.add_argument('--feature-dropout', type=float, default=None,
                     help='override train.feature_dropout in [0, 1) (use 0 to disable)')
     ap.add_argument('--drop-lag', action='store_true', default=None,
@@ -210,6 +217,10 @@ def main():
         cfg['features']['components'] = list(F.selected_components({'features': {'components': args.components}}))
     else:
         cfg['features']['components'] = list(F.selected_components(cfg))
+    if args.score_kind is not None:
+        cfg['features']['score_kind'] = args.score_kind
+    else:
+        cfg['features']['score_kind'] = F.selected_score_kind(cfg)
     if args.feature_dropout is not None:
         if not 0.0 <= args.feature_dropout < 1.0:
             ap.error('--feature-dropout must lie in [0, 1)')
