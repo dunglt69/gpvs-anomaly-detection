@@ -1,4 +1,5 @@
-"""Residual 1D CNN, [batch, channels, 32] -> logits (normal, fault). About 230k parameters."""
+"""Residual 1D CNN, [batch, channels, 32] -> logits (normal, fault). 226,818 parameters at 130 channels."""
+import numpy as np
 import torch
 from torch import nn
 
@@ -52,18 +53,32 @@ class BinaryCNN1D(nn.Module):
         return self.head(self.encoder(x))
 
 
-def feature_dropout(x, probability):
-    """Drop each variable's 4 Gaussian + 3 Energy score channels (0..90) together; other channels untouched."""
-    if probability == 0:
+def feature_dropout(x, probability, group_sizes=(4, 3), n_variables=13, trailing_channels=0):
+    """Drop each variable's score channels across `group_sizes`, leaving `trailing_channels` intact."""
+    if not 0.0 <= probability < 1.0:
+        raise ValueError(f'feature_dropout probability must be in [0, 1), got {probability}')
+    if trailing_channels < 0:
+        raise ValueError(f'trailing_channels must be >= 0, got {trailing_channels}')
+    drop_channels = n_variables * sum(group_sizes)
+    expected = drop_channels + trailing_channels
+    if x.shape[1] != expected:
+        raise ValueError(
+            f'feature_dropout expected {expected} channels for group_sizes={tuple(group_sizes)}, '
+            f'n_variables={n_variables}, trailing_channels={trailing_channels}, got {x.shape[1]}'
+        )
+    if probability == 0 or drop_channels == 0:
         return x
-    keep = (torch.rand(len(x), 13, 1, device=x.device) >= probability).to(x.dtype)
-    keep = torch.cat([keep.repeat_interleave(4, 1), keep.repeat_interleave(3, 1)], 1)
-    return torch.cat([x[:, :91] * keep / (1 - probability), x[:, 91:]], 1)
+    keep = (torch.rand(len(x), n_variables, 1, device=x.device) >= probability).to(x.dtype)
+    mask = torch.cat([keep.repeat_interleave(size, dim=1) for size in group_sizes], dim=1)
+    dropped = x[:, :drop_channels] * mask / (1.0 - probability)
+    return dropped if trailing_channels == 0 else torch.cat([dropped, x[:, drop_channels:]], dim=1)
 
 
 @torch.inference_mode()
 def predict_proba(model, x, device, batch=512):
     """p(fault) for every row."""
     model.eval()
+    if not len(x):
+        return np.zeros(0, dtype=np.float32)
     return torch.cat([model(torch.as_tensor(x[i:i + batch], device=device)).softmax(1)[:, 1].cpu()
-                      for i in range(0, len(x), batch)]).numpy() if len(x) else x[:0, 0, 0]
+                      for i in range(0, len(x), batch)]).numpy()

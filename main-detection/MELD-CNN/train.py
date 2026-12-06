@@ -74,7 +74,7 @@ def prepare_direction(cfg, source):
     sb, sl, sm = build_inputs([recs[n] for n in names[source]], bank, None, cfg, onsets)
     keep = ~sm.near_onset.to_numpy()
     sb, sl, sm = sb[keep], sl[keep], sm.loc[keep].reset_index(drop=True)
-    scaler = F.fit_scaler(sb, sl)  # source train only
+    scaler = F.fit_scaler(sb, sl, cfg)  # source train only
     tb, tl, tm = build_inputs([recs[n] for n in names[other(source)]], bank, None, cfg, onsets)
     keep = ~tm.near_onset.to_numpy()
     return (F.assemble(sb, sl, scaler, cfg), sm, F.assemble(tb[keep], tl[keep], scaler, cfg),
@@ -82,15 +82,17 @@ def prepare_direction(cfg, source):
 
 
 def binary_metrics(y, p, prob):
-    from sklearn.metrics import roc_auc_score
+    from sklearn.metrics import average_precision_score, roc_auc_score
     tp, fp = int(((y == 1) & (p == 1)).sum()), int(((y == 0) & (p == 1)).sum())
     fn, tn = int(((y == 1) & (p == 0)).sum()), int(((y == 0) & (p == 0)).sum())
     f1 = 2 * tp / max(2 * tp + fp + fn, 1)
     f1n = 2 * tn / max(2 * tn + fp + fn, 1)
-    return dict(f1=f1, macro_f1=(f1 + f1n) / 2, accuracy=(tp + tn) / len(y), precision=tp / max(tp + fp, 1),
-                precision_normal=tn / max(tn + fn, 1), recall=tp / max(tp + fn, 1),
-                false_alarm_rate=fp / max(fp + tn, 1),
-                auroc=float(roc_auc_score(y, prob)) if 0 < y.sum() < len(y) else float('nan'),
+    both_classes = 0 < y.sum() < len(y)
+    return dict(f1=f1, macro_f1=(f1 + f1n) / 2, accuracy=(tp + tn) / max(len(y), 1),
+                precision=tp / max(tp + fp, 1), precision_normal=tn / max(tn + fn, 1),
+                recall=tp / max(tp + fn, 1), false_alarm_rate=fp / max(fp + tn, 1),
+                auroc=float(roc_auc_score(y, prob)) if both_classes else float('nan'),
+                auprc=float(average_precision_score(y, prob)) if both_classes else float('nan'),
                 tp=tp, fp=fp, fn=fn, tn=tn)
 
 
@@ -106,38 +108,54 @@ def train_seed(cfg, data, direction, seed, device):
     xs, ms, xt, mt, bank, scaler = data
     y = (ms.label.to_numpy() > 0).astype(np.int64)
     counts = np.bincount(y, minlength=2)
+    if (counts == 0).any():
+        raise ValueError(f'{direction}: training set requires both normal and fault classes (counts={counts.tolist()})')
     weights = torch.tensor(len(y) / (2 * counts), dtype=torch.float32, device=device)
     x, yt = torch.as_tensor(xs, device=device), torch.as_tensor(y, device=device)
     tr = cfg['train']
+    components = F.selected_components(cfg)
+    group_sizes = F.channel_group_sizes(cfg)
+    drop_lag = bool(tr.get('drop_lag_in_feature_dropout', False))
+    drop_group_sizes, trailing_channels = F.dropout_layout(cfg, drop_lag=drop_lag)
     model = BinaryCNN1D(x.shape[1], cfg['model']['hidden_features'], cfg['model']['dropout']).to(device)
     criterion = nn.CrossEntropyLoss(weight=weights)
     optimizer = torch.optim.AdamW(model.parameters(), lr=tr['lr'], weight_decay=tr['weight_decay'])
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, tr['epochs'], eta_min=tr['lr'] * .05)
     history, t0 = [], time.time()
-    print(f'{direction} seed={seed}: training on {device}, {len(x)} samples, '
-          f'{tr["epochs"]} epochs', flush=True)
+    print(f'{direction} seed={seed}: training on {device}, {len(x)} samples, {x.shape[1]}ch '
+          f'{list(components)}, {tr["epochs"]} epochs', flush=True)
     for epoch in range(1, tr['epochs'] + 1):
         model.train()
-        order, total = torch.randperm(len(x), device=device), 0.
+        order = torch.randperm(len(x), device=device)
+        total_loss, total_weight = 0.0, 0.0
         with tqdm(range(0, len(x), tr['batch_size']),
                   desc=f'{direction} seed={seed} epoch {epoch}/{tr["epochs"]}',
                   unit='batch', file=sys.stdout, dynamic_ncols=True, mininterval=1.) as progress:
             for lo in progress:
                 idx = order[lo:lo + tr['batch_size']]
+                yb = yt[idx]
                 optimizer.zero_grad(set_to_none=True)
-                loss = criterion(model(feature_dropout(x[idx], tr['feature_dropout'])), yt[idx])
+                dropped = feature_dropout(
+                    x[idx], tr['feature_dropout'], drop_group_sizes, len(F.VARIABLES), trailing_channels
+                )
+                loss = criterion(model(dropped), yb)
                 loss.backward()
                 nn.utils.clip_grad_norm_(model.parameters(), tr['gradient_clip'], error_if_nonfinite=True)
                 optimizer.step()
-                total += float(loss.detach()) * len(idx)
-                progress.set_postfix(loss=f'{total / (lo + len(idx)):.5f}',
+                batch_weight = float(weights[yb].sum().item())
+                total_loss += float(loss.detach().item()) * batch_weight
+                total_weight += batch_weight
+                progress.set_postfix(loss=f'{total_loss / total_weight:.5f}',
                                      lr=f'{optimizer.param_groups[0]["lr"]:.2e}', refresh=False)
-        history.append(dict(epoch=epoch, loss=total / len(x), lr=optimizer.param_groups[0]['lr']))
+        history.append(dict(epoch=epoch, loss=total_loss / total_weight, lr=optimizer.param_groups[0]['lr']))
         scheduler.step()
     out.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(history).to_csv(out / 'history.csv', index=False)
-    torch.save(dict(config=cfg, bank=bank, scaler=scaler, in_channels=int(x.shape[1]), direction=direction,
-                    seed=seed, model_state={k: v.cpu() for k, v in model.state_dict().items()}), out / 'checkpoint.pt')
+    torch.save(dict(config=cfg, bank=bank, scaler=scaler, in_channels=int(x.shape[1]),
+                    components=list(components), group_sizes=list(group_sizes),
+                    drop_lag_in_feature_dropout=drop_lag,
+                    direction=direction, seed=seed,
+                    model_state={k: v.cpu() for k, v in model.state_dict().items()}), out / 'checkpoint.pt')
     print(f'{direction} seed={seed}: evaluating {len(xt)} target samples...', flush=True)
     prob = predict_proba(model, xt, device)
     pred = mt.assign(p_fault=prob, predicted=(prob >= .5).astype(int), true=(mt.label > 0).astype(int))
@@ -152,10 +170,12 @@ def train_seed(cfg, data, direction, seed, device):
 def summarize(cfg):
     rows = [json.loads(p.read_text()) for p in sorted(Path(cfg['output_dir']).glob('*_to_*/seed_*/metrics.json'))]
     frame = pd.DataFrame(rows)
-    # Existing checkpoints may have metrics.json without normal-class precision.
+    # Existing checkpoints may have metrics.json without normal-class precision or auprc.
     frame['precision_normal'] = frame.tn / (frame.tn + frame.fn).clip(lower=1)
+    if 'auprc' not in frame.columns:
+        frame['auprc'] = float('nan')
     summary = frame.groupby('direction')[['f1', 'macro_f1', 'recall', 'precision', 'precision_normal',
-                                          'false_alarm_rate', 'auroc']].agg(['mean', 'std'])
+                                          'false_alarm_rate', 'auroc', 'auprc']].agg(['mean', 'std'])
     summary.columns = ['_'.join(c) for c in summary.columns]
     summary.round(4).to_csv(Path(cfg['output_dir']) / 'summary.csv')
     display_columns = {'f1_mean': 'F1 mean', 'macro_f1_mean': 'macro F1 mean',
@@ -167,16 +187,39 @@ def summarize(cfg):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--config', type=Path, default=None, help='path to config.yaml')
     ap.add_argument('--directions', nargs='+', default=['L', 'M'], choices=['L', 'M'], help='source modes')
     ap.add_argument('--seeds', nargs='+', type=int)
     ap.add_argument('--output-dir', type=Path)
     ap.add_argument('--data-dir', type=Path)
     ap.add_argument('--onset-dir', type=Path)
     ap.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default=None, help='override train.device')
+    ap.add_argument('--components', nargs='+', choices=list(F.COMPONENTS), default=None,
+                    help='subset of score components to include (default from config.yaml: gaussian energy lag)')
+    ap.add_argument('--feature-dropout', type=float, default=None,
+                    help='override train.feature_dropout in [0, 1) (use 0 to disable)')
+    ap.add_argument('--drop-lag', action='store_true', default=None,
+                    help='also drop lag channels during feature_dropout (default: drop adjacent G/E only)')
+    ap.add_argument('--warmup-seconds', type=float, default=None,
+                    help='override warmup_seconds (default from config.yaml: 0.025)')
     args = ap.parse_args()
-    cfg = load_config()
+    cfg = load_config() if args.config is None else load_config(args.config)
     if args.device is not None:
         cfg['train']['device'] = args.device
+    if args.components is not None:
+        cfg['features']['components'] = list(F.selected_components({'features': {'components': args.components}}))
+    else:
+        cfg['features']['components'] = list(F.selected_components(cfg))
+    if args.feature_dropout is not None:
+        if not 0.0 <= args.feature_dropout < 1.0:
+            ap.error('--feature-dropout must lie in [0, 1)')
+        cfg['train']['feature_dropout'] = float(args.feature_dropout)
+    if args.drop_lag:
+        cfg['train']['drop_lag_in_feature_dropout'] = True
+    if args.warmup_seconds is not None:
+        if not np.isfinite(args.warmup_seconds) or args.warmup_seconds < 0.0:
+            ap.error('--warmup-seconds must be a finite number >= 0')
+        cfg['warmup_seconds'] = float(args.warmup_seconds)
     for key in ('output_dir', 'data_dir', 'onset_dir'):
         value = getattr(args, key)
         if value is not None:

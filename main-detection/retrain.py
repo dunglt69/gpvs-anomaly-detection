@@ -31,16 +31,16 @@ def run_script(script, args, output, log_name, env):
     print(f'Finished {log_name}', flush=True)
 
 
-def train_meld(output, scenarios, env, data_dir, onset_dir):
+def train_meld(output, scenarios, env, data_dir, onset_dir, device='auto'):
     model_output = output / 'MELD-CNN'
-    args = ['--output-dir', model_output, '--data-dir', data_dir]
+    args = ['--output-dir', model_output, '--data-dir', data_dir, '--device', device]
     run_script('MELD-CNN/train.py', [*args, '--onset-dir', onset_dir], model_output, 'meld_train', env)
     run_script('MELD-CNN/scenarios.py', [*args, '--scenario-file', scenarios], model_output, 'meld_test', env)
 
 
-def train_hoque(kind, output, scenarios, env, data_dir, onset_dir):
+def train_hoque(kind, output, scenarios, env, data_dir, onset_dir, device='auto'):
     model_output = output / f'Hoque-{kind.title()}'
-    args = ['--input', kind, '--output-dir', model_output, '--data-dir', data_dir]
+    args = ['--input', kind, '--output-dir', model_output, '--data-dir', data_dir, '--device', device]
     if kind == 'raw':
         args.append('--raw-from-start')
     run_script('Hoque/binary_delta.py', [*args, '--onset-dir', onset_dir], model_output,
@@ -49,15 +49,29 @@ def train_hoque(kind, output, scenarios, env, data_dir, onset_dir):
                model_output, f'hoque_{kind}_test', env)
 
 
-def run(output, scenarios=make_scenarios.OUTPUT, data_dir=make_scenarios.DATA, onset_dir=make_scenarios.ONSETS):
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES='0', OMP_NUM_THREADS='4', MKL_NUM_THREADS='4',
-               OPENBLAS_NUM_THREADS='1')
-    with ThreadPoolExecutor(max_workers=3) as workers:
-        tasks = [workers.submit(train_meld, output, scenarios, env, data_dir, onset_dir)]
-        for kind in ('delta', 'raw'):
-            tasks.append(workers.submit(train_hoque, kind, output, scenarios, env, data_dir, onset_dir))
-        for task in as_completed(tasks):
-            task.result()
+def run(output, scenarios=make_scenarios.OUTPUT, data_dir=make_scenarios.DATA, onset_dir=make_scenarios.ONSETS,
+        device='auto', max_workers=None):
+    env = dict(os.environ)
+    env.setdefault('OMP_NUM_THREADS', '4')
+    env.setdefault('MKL_NUM_THREADS', '4')
+    env.setdefault('OPENBLAS_NUM_THREADS', '1')
+    jobs = [
+        (train_meld, (output, scenarios, env, data_dir, onset_dir, device)),
+        (train_hoque, ('delta', output, scenarios, env, data_dir, onset_dir, device)),
+        (train_hoque, ('raw', output, scenarios, env, data_dir, onset_dir, device)),
+    ]
+    if max_workers is None:
+        max_workers = 3 if device == 'cpu' else 1
+    if max_workers < 1:
+        raise ValueError(f'max_workers must be >= 1, got {max_workers}')
+    if max_workers == 1:
+        for fn, fn_args in jobs:
+            fn(*fn_args)
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as workers:
+            tasks = [workers.submit(fn, *fn_args) for fn, fn_args in jobs]
+            for task in as_completed(tasks):
+                task.result()
     write_comparison(output)
 
 
@@ -67,15 +81,21 @@ def main():
     parser.add_argument('--scenario-file', type=Path, default=make_scenarios.OUTPUT)
     parser.add_argument('--data-dir', type=Path, default=make_scenarios.DATA)
     parser.add_argument('--onset-dir', type=Path, default=make_scenarios.ONSETS)
+    parser.add_argument('--device', choices=('auto', 'cpu', 'cuda'), default='auto',
+                        help='torch device passed to all detectors')
+    parser.add_argument('--max-workers', type=int, default=None,
+                        help='parallel detector jobs (default: 1 on GPU/auto for sequential execution, 3 on cpu)')
     args = parser.parse_args()
     if not args.onset_dir.is_dir():
         parser.error('Prepare onset CSVs first with python -m mmd_onset.run, or select --onset-dir.')
     if not args.scenario_file.is_file():
         parser.error('Prepare scenarios first with python main-detection/make_scenarios.py, '
                      'or select --scenario-file.')
+    if args.max_workers is not None and args.max_workers < 1:
+        parser.error('--max-workers must be >= 1')
     output = args.output_dir.expanduser().resolve() if args.output_dir is not None else DEFAULT_OUTPUT
     output.mkdir(parents=True, exist_ok=True)
-    run(output, args.scenario_file, args.data_dir, args.onset_dir)
+    run(output, args.scenario_file, args.data_dir, args.onset_dir, device=args.device, max_workers=args.max_workers)
 
 
 if __name__ == '__main__':
